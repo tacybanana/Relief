@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -14,11 +14,16 @@ import {
 import type { AutoSpaceResult } from "@/lib/compiler/autoSpacer";
 import type { ChartSemanticData, ValidationReport } from "@/types/tactile";
 
+export type AutoSpaceSummary = Pick<
+  AutoSpaceResult,
+  "summary" | "dataChanged" | "bedWarning" | "finalPlateMm" | "steps"
+>;
+
 interface InspectorPanelProps {
   chartData: ChartSemanticData;
   report: ValidationReport | null;
   unsupportedChars: string[];
-  autoSpaceResult: AutoSpaceResult | null;
+  autoSpaceResult: AutoSpaceSummary | null;
   audioPlaying: boolean;
   onToggleAudio: () => void;
   onAutoSpace: () => void;
@@ -43,9 +48,11 @@ export function InspectorPanel({
     () => true,
   );
 
+  const [showAllConflicts, setShowAllConflicts] = useState(false);
   const isUnsupported = chartData.chartType === "unsupported";
   const isPass = !isUnsupported && report?.status === "PASS";
   const issues = report?.clarityIssues ?? [];
+  const visibleIssues = showAllConflicts ? issues : issues.slice(0, 10);
 
   return (
     <aside
@@ -63,7 +70,7 @@ export function InspectorPanel({
 
         <div aria-live="polite" className="flex flex-col gap-2">
           {isUnsupported ? (
-            <div className="flex items-center justify-between border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-[#7F1D1D]">
+            <div className="flex items-center justify-between border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-[#991B1B]">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase">
                 <XCircle className="h-4 w-4" aria-hidden="true" />
                 <span>UNSUPPORTED</span>
@@ -79,20 +86,20 @@ export function InspectorPanel({
               <span className="font-mono text-xs font-semibold">0 issues</span>
             </div>
           ) : (
-            <div className="flex items-center justify-between border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-[#7F1D1D]">
+            <div className="flex items-center justify-between border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-[#991B1B]">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase">
                 <XCircle className="h-4 w-4" aria-hidden="true" />
                 <span>FAIL — Tactile Conflict</span>
               </span>
               <span className="font-mono text-xs font-semibold">
-                {issues.length} issue{issues.length === 1 ? "" : "s"}
+                {issues.length.toLocaleString("en-US")} issue{issues.length === 1 ? "" : "s"}
               </span>
             </div>
           )}
         </div>
 
         {isUnsupported && (
-          <div className="border border-[#EF4444] bg-[#FEE2E2] p-2.5 text-xs text-[#7F1D1D]">
+          <div className="border border-[#EF4444] bg-[#FEE2E2] p-2.5 text-xs text-[#991B1B]">
             {chartData.unsupportedReason ??
               "This image is not a quantitative bar, line, or scatter chart."}
           </div>
@@ -134,7 +141,10 @@ export function InspectorPanel({
         )}
 
         {autoSpaceResult && (
-          <div className="flex flex-col gap-1 border border-border bg-slate-50 p-2 text-xs text-slate-900">
+          <div
+            aria-live="polite"
+            className="flex flex-col gap-1 border border-border bg-slate-50 p-2 text-xs text-slate-900"
+          >
             <div className="font-semibold">{autoSpaceResult.summary}</div>
             {autoSpaceResult.dataChanged && (
               <div className="text-[11px] text-slate-800">
@@ -142,7 +152,7 @@ export function InspectorPanel({
               </div>
             )}
             {autoSpaceResult.bedWarning && (
-              <div className="flex items-start gap-1.5 text-[11px] font-medium text-[#7F1D1D]">
+              <div className="flex items-start gap-1.5 text-[11px] font-medium text-[#991B1B]">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{autoSpaceResult.bedWarning}</span>
               </div>
@@ -154,14 +164,25 @@ export function InspectorPanel({
       {/* Conflict List */}
       {!isUnsupported && issues.length > 0 && (
         <section aria-labelledby="conflicts-heading" className="flex flex-col gap-2 border-t border-border pt-3">
-          <h2
-            id="conflicts-heading"
-            className="text-xs font-semibold uppercase tracking-wider text-slate-900"
-          >
-            Conflicts (mm)
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2
+              id="conflicts-heading"
+              className="text-xs font-semibold uppercase tracking-wider text-slate-900"
+            >
+              Conflicts (mm)
+            </h2>
+            {issues.length > 10 && (
+              <button
+                type="button"
+                onClick={() => setShowAllConflicts((prev) => !prev)}
+                className="border border-border bg-white px-2 py-0.5 font-mono text-[11px] text-slate-900 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-slate-950"
+              >
+                {showAllConflicts ? "Show first 10" : `Show all (${issues.length.toLocaleString("en-US")})`}
+              </button>
+            )}
+          </div>
           <ul className="flex max-h-48 flex-col gap-1.5 overflow-y-auto">
-            {issues.map((issue) => (
+            {visibleIssues.map((issue) => (
               <li key={issue.id}>
                 <button
                   type="button"
@@ -169,7 +190,7 @@ export function InspectorPanel({
                   className="flex w-full flex-col gap-1 border border-border bg-white p-2 text-left hover:border-slate-950 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-slate-950"
                 >
                   <div className="flex items-center justify-between font-mono text-[11px]">
-                    <span className="font-semibold uppercase text-[#B91C1C]">
+                    <span className="font-semibold uppercase text-[#991B1B]">
                       {issue.kind}
                     </span>
                     <span className="text-slate-900">
@@ -205,7 +226,7 @@ export function InspectorPanel({
             <dd className="text-right font-semibold">{report.compileTimeMs.toFixed(1)} ms</dd>
             <dt className="text-slate-700">Triangles</dt>
             <dd className="text-right font-semibold">
-              {report.mesh.triangleCount.toLocaleString()}
+              {report.mesh.triangleCount.toLocaleString("en-US")}
             </dd>
             <dt className="text-slate-700">NaN / Normals</dt>
             <dd className="text-right font-semibold">

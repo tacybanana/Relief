@@ -144,6 +144,19 @@ html[data-high-contrast="true"] {
   --ring: #000000;
 }
 
+html[data-high-contrast="true"] [class*="border"],
+html[data-high-contrast="true"] button,
+html[data-high-contrast="true"] input,
+html[data-high-contrast="true"] table {
+  border-color: #000000 !important;
+  border-width: 2px;
+}
+
+html[data-high-contrast="true"] :focus-visible {
+  outline: 3px solid #000000 !important;
+  outline-offset: 2px;
+}
+
 html[data-high-contrast="true"] body {
   background-color: #ffffff;
   color: #000000;

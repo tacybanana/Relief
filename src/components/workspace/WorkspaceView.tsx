@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type * as THREE from "three";
 import { TopNav, type NavTab } from "@/components/layout/TopNav";
 import { InputPanel } from "@/components/workspace/InputPanel";
-import { InspectorPanel } from "@/components/workspace/InspectorPanel";
+import { InspectorPanel, type AutoSpaceSummary } from "@/components/workspace/InspectorPanel";
 import { TactileViewport, type CameraFocusTarget } from "@/components/workspace/TactileViewport";
 import { WORKSPACE_SAMPLES, type SampleFixture } from "@/data/samples";
-import { autoSpace, type AutoSpaceResult } from "@/lib/compiler/autoSpacer";
+import { autoSpace } from "@/lib/compiler/autoSpacer";
 import { compileChart } from "@/lib/compiler/chartGeometry";
 import { DEFAULT_PLATE_CONFIG } from "@/lib/compiler/plateConfig";
 import { downloadStl, exportGroupToStl } from "@/lib/compiler/stlExporter";
@@ -44,6 +44,7 @@ export function WorkspaceView() {
 
   const [activeSampleId, setActiveSampleId] = useState<string | null>(WORKSPACE_SAMPLES[0].id);
   const [chartData, setChartData] = useState<ChartSemanticData>(WORKSPACE_SAMPLES[0].data);
+  const [dataRevision, setDataRevision] = useState(0);
   const [plateConfig, setPlateConfig] = useState<PlateConfig>(DEFAULT_PLATE_CONFIG);
   const [extractionTimeMs, setExtractionTimeMs] = useState<number | null>(null);
 
@@ -51,7 +52,7 @@ export function WorkspaceView() {
   const [compileVersion, setCompileVersion] = useState(0);
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [unsupportedChars, setUnsupportedChars] = useState<string[]>([]);
-  const [autoSpaceResult, setAutoSpaceResult] = useState<AutoSpaceResult | null>(null);
+  const [autoSpaceResult, setAutoSpaceResult] = useState<AutoSpaceSummary | null>(null);
 
   const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
@@ -117,6 +118,7 @@ export function WorkspaceView() {
       stopAudio();
       setActiveSampleId(sample.id);
       setChartData(sample.data);
+      setDataRevision((r) => r + 1);
       setPlateConfig(DEFAULT_PLATE_CONFIG);
       setExtractionTimeMs(null);
       setAutoSpaceResult(null);
@@ -129,6 +131,7 @@ export function WorkspaceView() {
       stopAudio();
       setActiveSampleId(null);
       setChartData(data);
+      setDataRevision((r) => r + 1);
       setPlateConfig(DEFAULT_PLATE_CONFIG);
       setExtractionTimeMs(ms);
       setAutoSpaceResult(null);
@@ -139,6 +142,8 @@ export function WorkspaceView() {
   const handleChangeChartData = useCallback((next: ChartSemanticData) => {
     setActiveSampleId(null);
     setChartData(next);
+    // Reset any Auto-Space plate expansion when the user manually edits table data.
+    setPlateConfig(DEFAULT_PLATE_CONFIG);
     setAutoSpaceResult(null);
   }, []);
 
@@ -146,10 +151,17 @@ export function WorkspaceView() {
     const res = autoSpace(chartData, plateConfig);
     compiledGroupRef.current = res.compileResult.group;
     setChartData(res.data);
+    setDataRevision((r) => r + 1);
     setPlateConfig(res.config);
     setReport(res.report);
     setUnsupportedChars(res.compileResult.unsupportedChars);
-    setAutoSpaceResult(res);
+    setAutoSpaceResult({
+      summary: res.summary,
+      dataChanged: res.dataChanged,
+      bedWarning: res.bedWarning,
+      finalPlateMm: res.finalPlateMm,
+      steps: res.steps,
+    });
     setCompileVersion((v) => v + 1);
   }, [chartData, plateConfig]);
 
@@ -179,6 +191,10 @@ export function WorkspaceView() {
   // Global keyboard shortcuts: 1-4 samples, R reset camera, Space audio toggle.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (
@@ -217,7 +233,7 @@ export function WorkspaceView() {
   }, [handleSelectSample, toggleAudio]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground lg:h-screen lg:overflow-hidden">
+    <div className="flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground lg:h-screen lg:overflow-hidden">
       <TopNav
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -226,9 +242,15 @@ export function WorkspaceView() {
       />
 
       {activeTab === "workspace" ? (
-        <main className="grid flex-1 grid-cols-1 lg:grid-cols-[26%_48%_26%] lg:overflow-hidden">
+        <main
+          id="panel-workspace"
+          role="tabpanel"
+          aria-labelledby="tab-workspace"
+          className="grid flex-1 grid-cols-1 lg:grid-cols-[26%_48%_26%] lg:overflow-hidden"
+        >
           <InputPanel
             chartData={chartData}
+            dataRevision={dataRevision}
             activeSampleId={activeSampleId}
             extractionTimeMs={extractionTimeMs}
             onSelectSample={handleSelectSample}
@@ -239,7 +261,7 @@ export function WorkspaceView() {
             compiledGroupRef={compiledGroupRef}
             compileVersion={compileVersion}
             plateConfig={plateConfig}
-            issues={report?.clarityIssues ?? []}
+            issues={chartData.chartType === "unsupported" ? [] : (report?.clarityIssues ?? [])}
             report={report}
             focusTarget={focusTarget}
             resetSignal={resetSignal}
@@ -262,14 +284,24 @@ export function WorkspaceView() {
           />
         </main>
       ) : activeTab === "benchmark" ? (
-        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-6">
+        <main
+          id="panel-benchmark"
+          role="tabpanel"
+          aria-labelledby="tab-benchmark"
+          className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-6"
+        >
           <h1 className="text-base font-semibold text-slate-950">Benchmark (8 Test Cases)</h1>
           <div className="border border-border bg-card p-4 text-sm text-slate-800">
             Interactive 8-case STEM chart benchmark suite will populate in Phase 4.
           </div>
         </main>
       ) : (
-        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-6">
+        <main
+          id="panel-architecture"
+          role="tabpanel"
+          aria-labelledby="tab-architecture"
+          className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-6"
+        >
           <h1 className="text-base font-semibold text-slate-950">Architecture</h1>
           <div className="border border-border bg-card p-4 text-sm text-slate-800">
             Vision LLM extraction boundary, deterministic BANA Braille/3D compiler, and honest
