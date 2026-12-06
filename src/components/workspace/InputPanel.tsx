@@ -3,6 +3,7 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { AlertCircle, FileSpreadsheet, ImageUp, Loader2, Plus, Trash2 } from "lucide-react";
 import { WORKSPACE_SAMPLES, type SampleFixture } from "@/data/samples";
+import { downscaleImageIfNeeded } from "@/lib/utils/downscaleImage";
 import {
   commitNumericInput,
   isInvalidNumericDraft,
@@ -71,8 +72,9 @@ export function InputPanel({
     setUploadedFileName(file.name);
     setIsUploading(true);
     try {
+      const uploadFile = await downscaleImageIfNeeded(file, 1600);
       const formData = new FormData();
-      formData.append("image", file);
+      formData.append("image", uploadFile);
       const response = await fetch("/api/extract-chart", {
         method: "POST",
         body: formData,

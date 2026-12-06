@@ -1,7 +1,11 @@
 import { createPartFromBase64 } from "@google/genai";
 import { chartResponseJsonSchema, chartSystemPrompt } from "@/lib/ai/chartPrompt";
 import { chartSemanticError } from "@/lib/ai/chartSemantics";
-import { createGenerateChartContent, generateChartContentWithTimeout } from "@/lib/ai/geminiClient";
+import {
+  createGenerateChartContent,
+  generateChartContentWithTimeout,
+  getPrimaryTimeoutMs,
+} from "@/lib/ai/geminiClient";
 import {
   generateChartContentViaFallback,
   getFallbackProviderConfig,
@@ -13,7 +17,6 @@ import { chartSemanticDataSchema } from "@/types/tactile";
 // https://vercel.com/docs/functions/limitations#max-duration
 export const maxDuration = 30;
 
-const GEMINI_TIMEOUT_MS = 18_000;
 const FALLBACK_MIN_TIMEOUT_MS = 4_000;
 const FALLBACK_MAX_TIMEOUT_MS = 10_000;
 const TOTAL_BUDGET_MS = 28_000;
@@ -83,6 +86,7 @@ export async function POST(request: Request) {
     ];
     const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
     const generate = createGenerateChartContent(apiKey);
+    const primaryTimeoutMs = getPrimaryTimeoutMs(Boolean(fallbackConfig));
     const extraction = await generateChartContentWithTimeout(
       generate,
       {
@@ -94,7 +98,7 @@ export async function POST(request: Request) {
           responseJsonSchema: chartResponseJsonSchema,
         },
       },
-      GEMINI_TIMEOUT_MS,
+      primaryTimeoutMs,
     );
 
     if (extraction.ok) {

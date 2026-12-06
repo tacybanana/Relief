@@ -5,7 +5,7 @@ import { resolve as resolvePath } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 // @ts-expect-error TS5097: Node's type stripping requires the .ts extension.
-import { generateChartContentWithTimeout, setGenerateChartContentForTesting, type GenerateChartContent } from "../src/lib/ai/geminiClient.ts";
+import { generateChartContentWithTimeout, getPrimaryTimeoutMs, PRIMARY_TIMEOUT_NO_FALLBACK_MS, PRIMARY_TIMEOUT_WITH_FALLBACK_MS, setGenerateChartContentForTesting, type GenerateChartContent } from "../src/lib/ai/geminiClient.ts";
 
 type ResolveResult = { url: string; shortCircuit?: boolean };
 const { registerHooks } = nodeModule as unknown as {
@@ -310,3 +310,10 @@ test(
     assert.match(text, /fallback provider also failed/i);
   }),
 );
+
+test("getPrimaryTimeoutMs gives 25s without fallback and 18s with fallback", () => {
+  assert.equal(getPrimaryTimeoutMs(false), PRIMARY_TIMEOUT_NO_FALLBACK_MS);
+  assert.equal(PRIMARY_TIMEOUT_NO_FALLBACK_MS, 25_000);
+  assert.equal(getPrimaryTimeoutMs(true), PRIMARY_TIMEOUT_WITH_FALLBACK_MS);
+  assert.equal(PRIMARY_TIMEOUT_WITH_FALLBACK_MS, 18_000);
+});

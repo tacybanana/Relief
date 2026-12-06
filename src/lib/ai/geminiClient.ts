@@ -1,5 +1,12 @@
 import { GoogleGenAI, type GenerateContentParameters } from "@google/genai";
 
+export const PRIMARY_TIMEOUT_WITH_FALLBACK_MS = 18_000;
+export const PRIMARY_TIMEOUT_NO_FALLBACK_MS = 25_000;
+
+export function getPrimaryTimeoutMs(hasFallback: boolean): number {
+  return hasFallback ? PRIMARY_TIMEOUT_WITH_FALLBACK_MS : PRIMARY_TIMEOUT_NO_FALLBACK_MS;
+}
+
 export type GenerateChartContent = (params: GenerateContentParameters) => Promise<{ text?: string }>;
 
 let generateContentOverride: GenerateChartContent | undefined;
