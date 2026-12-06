@@ -4,8 +4,10 @@ const imageSignatures = {
   "image/webp": (header: string) => header.startsWith("RIFF") && header.slice(8, 12) === "WEBP",
 };
 
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
 export async function validateChartImage(image: File): Promise<{ status: 400 | 413; error: string } | null> {
-  if (image.size > 4 * 1024 * 1024) {
+  if (image.size > MAX_IMAGE_BYTES) {
     return { status: 413, error: "The image must be at most 4 MB (4,194,304 bytes)." };
   }
 
