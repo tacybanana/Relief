@@ -3,7 +3,7 @@
 import { ArrowUpRight } from "lucide-react";
 import { BENCHMARK_CASES, type BenchmarkCase } from "@/data/benchmarkCases";
 
-const BENCHMARK_GENERATED_AT = "2026-12-06T20:50:10.196Z";
+const BENCHMARK_GENERATED_AT = "2026-12-06T20:54:08.496Z";
 const BENCHMARK_NODE_VERSION = "v22.20.0";
 
 interface BenchmarkTableProps {
