@@ -220,6 +220,69 @@ test("structure-data touching by design is not an issue", () => {
   assert.deepEqual(issues, []);
 });
 
+test("bar resting on the x-axis is not an issue", () => {
+  const issues = validateClarity(
+    [
+      rectElement("axis-x", "axis", 20, 50, 60, 51),
+      rectElement("bar-0", "bar", 40, 50.5, 44, 60),
+    ],
+    config,
+  );
+  assert.deepEqual(issues, []);
+});
+
+test("line segment 0.5 mm above an x-tick is data-data FAIL", () => {
+  const issues = pair(
+    capsuleElement("line-segment-0", "line-segment", 39, 54, 43, 54, 0.5, "g1"),
+    rectElement("tick-x-0", "tick", 40, 47, 41, 53),
+  );
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].kind, "data-data");
+  assert.deepEqual(issues[0].elementIds, ["line-segment-0", "tick-x-0"]);
+  assert.equal(issues[0].measuredGapMm, 0.5);
+});
+
+test("line segment 3 mm above an x-tick passes", () => {
+  const issues = pair(
+    capsuleElement("line-segment-0", "line-segment", 39, 56.5, 43, 56.5, 0.5, "g1"),
+    rectElement("tick-x-0", "tick", 40, 47, 41, 53),
+  );
+  assert.deepEqual(issues, []);
+});
+
+test("scatter point 1 mm from a y-tick is data-data FAIL", () => {
+  const issues = pair(
+    circleElement("scatter-point-0", "scatter-point", 45, 50.5, 1),
+    rectElement("tick-y-0", "tick", 37, 50, 43, 51),
+  );
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].kind, "data-data");
+  assert.deepEqual(issues[0].elementIds, ["scatter-point-0", "tick-y-0"]);
+  assert.equal(issues[0].measuredGapMm, 1);
+});
+
+test("bar vs its own category x-tick is skipped", () => {
+  const issues = validateClarity(
+    [
+      rectElement("bar-0", "bar", 40, 50.5, 50, 60),
+      rectElement("tick-x-0", "tick", 44.5, 47, 45.5, 53),
+    ],
+    config,
+  );
+  assert.deepEqual(issues, []);
+});
+
+test("bar vs a tick it does not sit on is data-data FAIL", () => {
+  const issues = pair(
+    rectElement("bar-0", "bar", 40, 50.5, 50, 60),
+    rectElement("tick-x-1", "tick", 51, 47, 52, 53),
+  );
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].kind, "data-data");
+  assert.deepEqual(issues[0].elementIds, ["bar-0", "tick-x-1"]);
+  assert.equal(issues[0].measuredGapMm, 1);
+});
+
 test("structure-braille too close is data-braille", () => {
   const issues = validateClarity(
     [

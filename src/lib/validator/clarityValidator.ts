@@ -39,6 +39,24 @@ function isBraille(el: TactileElementBounds): boolean {
   return el.kind === "braille-title" || el.kind === "braille-label";
 }
 
+/**
+ * A bar is emitted centered on its category x tick (`bar-N` over `tick-x-N`),
+ * so the bar base overlaps that tick by design. Skip only that exact pair;
+ * any other bar/tick pairing is still checked.
+ */
+function isBarOwnCategoryTick(
+  a: TactileElementBounds,
+  b: TactileElementBounds,
+): boolean {
+  const bar = a.kind === "bar" ? a : b.kind === "bar" ? b : null;
+  const tick = a.kind === "tick" ? a : b.kind === "tick" ? b : null;
+  if (!bar || !tick) return false;
+  const barMatch = /^bar-(\d+)$/.exec(bar.id);
+  const tickMatch = /^tick-x-(\d+)$/.exec(tick.id);
+  if (!barMatch || !tickMatch) return false;
+  return Number(barMatch[1]) === Number(tickMatch[1]);
+}
+
 function clamp01(t: number): number {
   return t < 0 ? 0 : t > 1 ? 1 : t;
 }
@@ -425,13 +443,13 @@ export function validateClarity(
       const bBraille = isBraille(b);
       const aStructure = isStructure(a);
       const bStructure = isStructure(b);
+      const aTick = a.kind === "tick";
+      const bTick = b.kind === "tick";
 
-      // data-data.
-      if (aData && bData) {
-        if (isConsecutiveSegmentPair(a, b)) continue;
-        if (boundsGap(a, b) >= minTactileGapMm) continue;
+      const checkTactileDataPair = () => {
+        if (boundsGap(a, b) >= minTactileGapMm) return;
         const closest = shapeGap(a.shape, b.shape);
-        if (closest.gap >= minTactileGapMm) continue;
+        if (closest.gap >= minTactileGapMm) return;
         issues.push(
           makePairIssue(
             "data-data",
@@ -442,6 +460,22 @@ export function validateClarity(
             closest,
           ),
         );
+      };
+
+      // data-data.
+      if (aData && bData) {
+        if (isConsecutiveSegmentPair(a, b)) continue;
+        checkTactileDataPair();
+        continue;
+      }
+
+      // data vs tick is data-data. Only a bar vs its own category x tick is
+      // skipped (the bar base is centered on and overlaps that tick by design);
+      // data vs axis stays skipped because bars rest on the x-axis and lines
+      // start from the axis region.
+      if ((aData && bTick) || (aTick && bData)) {
+        if (isBarOwnCategoryTick(a, b)) continue;
+        checkTactileDataPair();
         continue;
       }
 
@@ -480,7 +514,8 @@ export function validateClarity(
         );
       }
 
-      // structure-structure and structure-data pairs are touching by design.
+      // Remaining pairs are touching by design: data vs axis (bars sit on the
+      // x-axis, lines start from the axis region), axis vs tick, and tick vs tick.
     }
   }
 
