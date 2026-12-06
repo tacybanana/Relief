@@ -95,7 +95,9 @@ export function getPlotBounds(
     : titleBottomEdgeMm;
 
   const maxYMm =
-    topBrailleBottomEdgeMm - config.minBrailleClearanceMm - config.axisWidthMm / 2;
+    topBrailleBottomEdgeMm -
+    config.minBrailleClearanceMm -
+    Math.max(config.axisWidthMm / 2, config.brailleDotSpacingMm + dotRadius);
 
   const xAxisLabelOriginYMm =
     originYMm -

@@ -483,7 +483,8 @@ export function compileChart(
     let barWidthMm = 0;
     let gapMm = config.minTactileGapMm;
     if (n > 0) {
-      const rawBarWidth = (availW - (n - 1) * config.minTactileGapMm) / n;
+      const targetGap = config.minTactileGapMm + 1e-6;
+      const rawBarWidth = (availW - (n - 1) * targetGap) / n;
       if (rawBarWidth >= config.minBarWidthMm) {
         barWidthMm = Math.min(25, rawBarWidth);
         if (n > 1) {
@@ -869,7 +870,7 @@ export function compileChart(
     const spanMm = measureBrailleSpanMm(textToBraille(text).cells.length, config);
     const leftEdge = yTickRightEdgeMm - spanMm;
     const tickY = yTickPositionsMm[idx];
-    if (leftEdge < config.marginMm) {
+    if (leftEdge < config.marginMm - 1e-6) {
       compileIssues.push({
         id: `y-tick-out-of-bounds-${idx}`,
         kind: "out-of-bounds",
@@ -892,7 +893,7 @@ export function compileChart(
       "braille-label",
       text,
       {
-        xMm: leftEdge + dotRadius,
+        xMm: Math.max(config.marginMm, leftEdge) + dotRadius,
         yMm: tickY + config.brailleDotSpacingMm,
       },
       config,
