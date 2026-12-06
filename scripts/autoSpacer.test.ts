@@ -130,7 +130,8 @@ test("dense 200-point zigzag line FAILS at default and PASSES with RDP metrics a
   assert.ok(lineStep && lineStep.action === "simplify-line");
   assert.ok(lineStep.pointsAfter < lineStep.pointsBefore);
   assert.ok(lineStep.epsilonMm > 0);
-  assert.ok(lineStep.maxDeviationMm >= 0 && lineStep.maxDeviationData >= 0);
+  assert.ok(lineStep.perpendicularDeviationMm >= 0 && lineStep.maxDeviationData >= 0);
+  assert.ok(lineStep.verticalDeviationData >= 0);
   assert.ok(res.summary.includes("Simplified"));
   assert.deepEqual(res.data.dataPoints[0], DENSE_LINE_200.dataPoints[0]);
   assert.deepEqual(
@@ -165,10 +166,83 @@ test("dense clustered scatter FAILS at default and PASSES after cluster merge ke
   assert.ok(mergeStep && mergeStep.action === "merge-scatter");
   assert.ok(mergeStep.mergedClusters.length >= 1);
   assert.equal(mergeStep.mergedClusters[0].resultPoint.merged, true);
-  assert.equal(mergeStep.mergedClusters[0].resultPoint.label, "C1");
-  // Global min/max anchors remain unmerged.
+  assert.equal(mergeStep.mergedClusters[0].resultPoint.label, "C1 +2");
+  // Global min/max anchors remain exact.
   assert.ok(res.data.dataPoints.some((p) => p.x === 0 && p.y === 0));
   assert.ok(res.data.dataPoints.some((p) => p.x === 100 && p.y === 100));
+});
+
+const MIN_CORNER_PROBE: ChartSemanticData = {
+  chartType: "scatter",
+  title: "Corner Probe",
+  xAxisLabel: "X",
+  yAxisLabel: "Y",
+  dataPoints: [
+    { x: 0, y: 0 },
+    { x: 0.1, y: 0.1 },
+    { x: 0.2, y: 0 },
+    { x: 50, y: 50 },
+    { x: 100, y: 100 },
+  ],
+  confidence: 1,
+  audioScript: "Corner cluster probe.",
+};
+
+test("scatter cluster at the global minimum collapses onto the exact min anchor", () => {
+  const initial = validateChart(
+    compileChart(DENSE_SCATTER, DEFAULT_PLATE_CONFIG),
+    DEFAULT_PLATE_CONFIG,
+  );
+  assert.equal(initial.status, "FAIL");
+
+  const res = autoSpace(DENSE_SCATTER, DEFAULT_PLATE_CONFIG);
+  assert.equal(res.report.status, "PASS");
+  assert.equal(res.report.mesh.ok, true);
+  assert.ok(res.data.dataPoints.some((p) => p.x === 10 && p.y === 20));
+  assert.ok(res.data.dataPoints.length < DENSE_SCATTER.dataPoints.length);
+});
+
+test("probe cluster at the min corner collapses to exact (0,0) and PASSES", () => {
+  const res = autoSpace(MIN_CORNER_PROBE, DEFAULT_PLATE_CONFIG);
+  assert.equal(res.report.status, "PASS");
+  assert.ok(res.data.dataPoints.some((p) => p.x === 0 && p.y === 0));
+  assert.ok(!res.data.dataPoints.some((p) => p.x === 0.15 && p.y === 0.05));
+
+  const mergeStep = res.steps.find((s) => s.action === "merge-scatter");
+  assert.ok(mergeStep && mergeStep.action === "merge-scatter");
+  const minCluster = mergeStep.mergedClusters.find((c) => c.sourceIndices.includes(0));
+  assert.ok(minCluster);
+  // No source labels -> the merged point carries no label.
+  assert.deepEqual(minCluster.resultPoint, { x: 0, y: 0, merged: true });
+});
+
+test("merged cluster label is the first label plus the extra count", () => {
+  const labelled: ChartSemanticData = {
+    ...MIN_CORNER_PROBE,
+    dataPoints: [
+      { x: 0, y: 0, label: "Min" },
+      { x: 0.1, y: 0.1, label: "C1" },
+      { x: 0.2, y: 0, label: "C2" },
+      { x: 50, y: 50 },
+      { x: 100, y: 100 },
+    ],
+  };
+  const res = autoSpace(labelled, DEFAULT_PLATE_CONFIG);
+  assert.equal(res.report.status, "PASS");
+  const mergeStep = res.steps.find((s) => s.action === "merge-scatter");
+  assert.ok(mergeStep && mergeStep.action === "merge-scatter");
+  const minCluster = mergeStep.mergedClusters.find((c) => c.sourceIndices.includes(0));
+  assert.ok(minCluster);
+  assert.equal(minCluster.resultPoint.label, "Min +2");
+});
+
+test("scatter anchor merge is deterministic across runs", () => {
+  const first = autoSpace(MIN_CORNER_PROBE, DEFAULT_PLATE_CONFIG);
+  const second = autoSpace(MIN_CORNER_PROBE, DEFAULT_PLATE_CONFIG);
+
+  assert.deepEqual(first.steps, second.steps);
+  assert.deepEqual(first.data, second.data);
+  assert.deepEqual(first.config, second.config);
 });
 
 test("bedWarning is emitted when plate exceeds explicit small bed limits", () => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
 // @ts-expect-error TS5097: Node --experimental-strip-types requires .ts extension
-import { compileChart, computeNiceTicks, formatTickValue } from "../src/lib/compiler/chartGeometry.ts";
+import { compileChart, computeNiceTicks, computeNiceTicksForCount, formatTickValue } from "../src/lib/compiler/chartGeometry.ts";
 // @ts-expect-error TS5097: Node --experimental-strip-types requires .ts extension
 import { DEFAULT_PLATE_CONFIG } from "../src/lib/compiler/plateConfig.ts";
 // @ts-expect-error TS5097: Node --experimental-strip-types requires .ts extension
@@ -565,3 +565,105 @@ test("S1: empty/all-zero charts emit no-plottable-data issue; single-point line 
   assert.equal(res.elements.some((el) => el.id === "line-point-0" && el.kind === "scatter-point"), true);
   assert.equal(validateMesh(res.group).ok, true);
 });
+
+test("Y-axis tick labels never overlap across representative y ranges", () => {
+  const ranges: Array<{ name: string; ys: number[] }> = [
+    { name: "0..1", ys: [0, 0.5, 1] },
+    { name: "0..100", ys: [0, 50, 100] },
+    { name: "0..9.8", ys: [0, 4.9, 9.8] },
+    { name: "-5..5", ys: [-5, 0, 5] },
+  ];
+
+  for (const range of ranges) {
+    const chart: ChartSemanticData = {
+      chartType: "scatter",
+      title: "Range",
+      xAxisLabel: "x",
+      yAxisLabel: "y",
+      dataPoints: range.ys.map((y, i) => ({ x: i * 10, y })),
+      confidence: 1,
+      audioScript: "Representative numeric range.",
+    };
+    const compiled = compileChart(chart, DEFAULT_PLATE_CONFIG);
+    assert.equal(
+      compiled.compileIssues.filter((issue) => issue.id.startsWith("y-tick-overlap")).length,
+      0,
+      `${range.name}: unexpected y-tick overlap issue`,
+    );
+
+    const yLabels = compiled.elements
+      .filter((el) => el.id.startsWith("braille-y-tick-"))
+      .sort((a, b) => a.boundsMm.minY - b.boundsMm.minY);
+    assert.ok(yLabels.length >= 2, `${range.name}: expected at least two y labels`);
+    for (let i = 1; i < yLabels.length; i++) {
+      const gap = yLabels[i].boundsMm.minY - yLabels[i - 1].boundsMm.maxY;
+      assert.ok(gap >= -1e-6, `${range.name}: y labels overlap by ${-gap.toFixed(3)} mm`);
+    }
+  }
+});
+
+test("2-line category labels wrap at word boundaries and stay clear/deterministic", () => {
+  const chart: ChartSemanticData = {
+    chartType: "bar",
+    title: "Wrap",
+    xAxisLabel: "Cat",
+    yAxisLabel: "Val",
+    dataPoints: [
+      { label: "Alpha Bravo", x: 1, y: 10 },
+      { label: "Delta Echo", x: 2, y: 20 },
+      { label: "Bravo Lima", x: 3, y: 30 },
+    ],
+    confidence: 1,
+    audioScript: "Bar chart with wrapped category labels.",
+  };
+
+  const res = compileChart(chart, DEFAULT_PLATE_CONFIG);
+  assert.equal(res.compileIssues.length, 0, JSON.stringify(res.compileIssues));
+  assert.equal(validateMesh(res.group).ok, true);
+  assertAllVerticesInPlateBounds(res.group);
+  assertClosedManifoldGroup(res.group, "wrapped-category");
+  for (let i = 0; i < chart.dataPoints.length; i++) {
+    assert.ok(
+      res.elements.some((el) => el.id === `braille-label-${i}`),
+      `missing first wrapped line for bar ${i}`,
+    );
+    assert.ok(
+      res.elements.some((el) => el.id === `braille-label-${i}-2`),
+      `missing second wrapped line for bar ${i}`,
+    );
+  }
+
+  const again = compileChart(chart, DEFAULT_PLATE_CONFIG);
+  assert.equal(
+    Buffer.compare(
+      Buffer.from(exportGroupToStl(res.group)),
+      Buffer.from(exportGroupToStl(again.group)),
+    ),
+    0,
+  );
+});
+
+test("computeNiceTicksForCount caps ticks while bracketing the data range", () => {
+  const cases: Array<[number, number, number]> = [
+    [0, 100, 5],
+    [0, 9.8, 5],
+    [0, 1, 5],
+    [-5, 5, 4],
+    [3, 4.2, 2],
+  ];
+  for (const [lo, hi, cap] of cases) {
+    const ticks = computeNiceTicksForCount(lo, hi, cap);
+    assert.ok(ticks.length >= 2 && ticks.length <= cap, `${lo}..${hi}: count ${ticks.length}`);
+    assert.ok(ticks[0] <= lo + 1e-9, `${lo}..${hi}: first tick ${ticks[0]} > ${lo}`);
+    assert.ok(
+      ticks[ticks.length - 1] >= hi - 1e-9,
+      `${lo}..${hi}: last tick ${ticks[ticks.length - 1]} < ${hi}`,
+    );
+  }
+});
+
+test("default tactile and Braille clearances remain 3 mm", () => {
+  assert.equal(DEFAULT_PLATE_CONFIG.minTactileGapMm, 3);
+  assert.equal(DEFAULT_PLATE_CONFIG.minBrailleClearanceMm, 3);
+});
+

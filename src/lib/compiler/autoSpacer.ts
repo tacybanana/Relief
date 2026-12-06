@@ -40,8 +40,9 @@ export type AutoSpaceStep =
       pointsBefore: number;
       pointsAfter: number;
       epsilonMm: number;
-      maxDeviationMm: number;
+      perpendicularDeviationMm: number;
       maxDeviationData: number;
+      verticalDeviationData: number;
       issuesBefore: number;
       issuesAfter: number;
     }
@@ -113,6 +114,20 @@ function perpendicularDistance(
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+/** y of the simplified segment at a given original x (data units). */
+function interpolateYAtX(
+  x: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  if (Math.abs(dx) < 1e-12) return ay;
+  const t = (x - ax) / dx;
+  return ay + t * (by - ay);
+}
+
 function rdpRange(
   coords: Array<{ xMm: number; yMm: number }>,
   startIdx: number,
@@ -148,11 +163,17 @@ function simplifyLineRdp(
   epsilonMm: number,
 ): {
   points: ChartSemanticData["dataPoints"];
-  maxDeviationMm: number;
+  perpendicularDeviationMm: number;
   maxDeviationData: number;
+  verticalDeviationData: number;
 } {
   if (points.length <= 3) {
-    return { points, maxDeviationMm: 0, maxDeviationData: 0 };
+    return {
+      points,
+      perpendicularDeviationMm: 0,
+      maxDeviationData: 0,
+      verticalDeviationData: 0,
+    };
   }
 
   const xs = points.map((p) => p.x);
@@ -185,8 +206,9 @@ function simplifyLineRdp(
   }
 
   const keptIndices = Array.from(keep).sort((a, b) => a - b);
-  let maxDeviationMm = 0;
+  let perpendicularDeviationMm = 0;
   let maxDeviationData = 0;
+  let verticalDeviationData = 0;
 
   for (let k = 0; k < keptIndices.length - 1; k++) {
     const start = keptIndices[k];
@@ -208,15 +230,25 @@ function simplifyLineRdp(
         points[end].x,
         points[end].y,
       );
-      if (devMm > maxDeviationMm) maxDeviationMm = devMm;
+      const simplifiedY = interpolateYAtX(
+        points[i].x,
+        points[start].x,
+        points[start].y,
+        points[end].x,
+        points[end].y,
+      );
+      const verticalDev = Math.abs(points[i].y - simplifiedY);
+      if (devMm > perpendicularDeviationMm) perpendicularDeviationMm = devMm;
       if (devData > maxDeviationData) maxDeviationData = devData;
+      if (verticalDev > verticalDeviationData) verticalDeviationData = verticalDev;
     }
   }
 
   return {
     points: keptIndices.map((idx) => ({ ...points[idx] })),
-    maxDeviationMm: Math.round(maxDeviationMm * 1000) / 1000,
+    perpendicularDeviationMm: Math.round(perpendicularDeviationMm * 1000) / 1000,
     maxDeviationData: Math.round(maxDeviationData * 1000) / 1000,
+    verticalDeviationData: Math.round(verticalDeviationData * 1000) / 1000,
   };
 }
 
@@ -237,7 +269,7 @@ function mergeScatterClusters(
   const xSpan = maxX - minX;
   const ySpan = maxY - minY;
 
-  // Preserve global min/max X and Y points unmerged so axis ranges do not shift.
+  // Global min/max X and Y points are anchors: they pin the axis ranges.
   let minXIdx = 0;
   let maxXIdx = 0;
   let minYIdx = 0;
@@ -263,14 +295,9 @@ function mergeScatterClusters(
     if (visited[i]) continue;
     visited[i] = true;
 
-    if (anchored.has(i)) {
-      merged.push({ ...points[i] });
-      continue;
-    }
-
     const clusterIndices = [i];
     for (let j = i + 1; j < points.length; j++) {
-      if (visited[j] || anchored.has(j)) continue;
+      if (visited[j]) continue;
       const dist = Math.hypot(
         coords[j].xMm - coords[i].xMm,
         coords[j].yMm - coords[i].yMm,
@@ -283,28 +310,60 @@ function mergeScatterClusters(
 
     if (clusterIndices.length === 1) {
       merged.push({ ...points[i] });
-    } else {
-      const avgX =
-        clusterIndices.reduce((sum, idx) => sum + points[idx].x, 0) / clusterIndices.length;
-      const avgY =
-        clusterIndices.reduce((sum, idx) => sum + points[idx].y, 0) / clusterIndices.length;
-      const firstLabel = points[i].label;
-      const resultPoint = firstLabel ? { x: avgX, y: avgY, label: firstLabel } : { x: avgX, y: avgY };
-      merged.push(resultPoint);
-
-      const cxs = clusterIndices.map((idx) => points[idx].x);
-      const cys = clusterIndices.map((idx) => points[idx].y);
-      mergedClusters.push({
-        sourceIndices: clusterIndices,
-        resultPoint: { ...resultPoint, merged: true },
-        boundsData: {
-          minX: Math.min(...cxs),
-          minY: Math.min(...cys),
-          maxX: Math.max(...cxs),
-          maxY: Math.max(...cys),
-        },
-      });
+      continue;
     }
+
+    // A cluster that contains an anchor folds every member onto that anchor so
+    // the extreme stays exact instead of drifting to a fabricated average.
+    // If two distinct anchors share a cluster, keep the one farther from the
+    // cluster centroid (the more extreme outlier; ties -> lowest index); the
+    // other anchor is within the merge tolerance, and computeNiceTicks rounds
+    // the axis range to the same nice bounds, so axis ranges stay unchanged.
+    const anchorIdxs = clusterIndices.filter((idx) => anchored.has(idx));
+    let repX: number;
+    let repY: number;
+    if (anchorIdxs.length === 0) {
+      repX =
+        clusterIndices.reduce((sum, idx) => sum + points[idx].x, 0) / clusterIndices.length;
+      repY =
+        clusterIndices.reduce((sum, idx) => sum + points[idx].y, 0) / clusterIndices.length;
+    } else {
+      const centroidX =
+        clusterIndices.reduce((sum, idx) => sum + coords[idx].xMm, 0) / clusterIndices.length;
+      const centroidY =
+        clusterIndices.reduce((sum, idx) => sum + coords[idx].yMm, 0) / clusterIndices.length;
+      let repIdx = anchorIdxs[0];
+      let repDist = -1;
+      for (const idx of anchorIdxs) {
+        const dist = Math.hypot(coords[idx].xMm - centroidX, coords[idx].yMm - centroidY);
+        if (dist > repDist + 1e-12 || (Math.abs(dist - repDist) <= 1e-12 && idx < repIdx)) {
+          repIdx = idx;
+          repDist = dist;
+        }
+      }
+      repX = points[repIdx].x;
+      repY = points[repIdx].y;
+    }
+
+    const firstLabel = clusterIndices
+      .map((idx) => points[idx].label)
+      .find((label) => label !== undefined);
+    const label = firstLabel ? `${firstLabel} +${clusterIndices.length - 1}` : undefined;
+    const resultPoint = label ? { x: repX, y: repY, label } : { x: repX, y: repY };
+    merged.push(resultPoint);
+
+    const cxs = clusterIndices.map((idx) => points[idx].x);
+    const cys = clusterIndices.map((idx) => points[idx].y);
+    mergedClusters.push({
+      sourceIndices: clusterIndices,
+      resultPoint: { ...resultPoint, merged: true },
+      boundsData: {
+        minX: Math.min(...cxs),
+        minY: Math.min(...cys),
+        maxX: Math.max(...cxs),
+        maxY: Math.max(...cys),
+      },
+    });
   }
 
   return { points: merged, mergedClusters };
@@ -336,7 +395,7 @@ function buildSummary(
     (s): s is Extract<AutoSpaceStep, { action: "simplify-line" }> => s.action === "simplify-line",
   );
   if (lineSteps.length > 0) {
-    const maxDev = Math.max(...lineSteps.map((s) => s.maxDeviationMm));
+    const maxDev = Math.max(...lineSteps.map((s) => s.perpendicularDeviationMm));
     parts.push(
       `Simplified ${originalData.dataPoints.length} -> ${finalData.dataPoints.length} points (max deviation ${maxDev.toFixed(2)} mm)`,
     );
@@ -536,8 +595,9 @@ export function autoSpace(
         pointsBefore: beforeCount,
         pointsAfter: simplified.points.length,
         epsilonMm: usedEpsilon,
-        maxDeviationMm: simplified.maxDeviationMm,
+        perpendicularDeviationMm: simplified.perpendicularDeviationMm,
         maxDeviationData: simplified.maxDeviationData,
+        verticalDeviationData: simplified.verticalDeviationData,
         issuesBefore,
         issuesAfter: report.clarityIssues.length,
       });
