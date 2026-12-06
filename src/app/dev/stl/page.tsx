@@ -44,6 +44,8 @@ export default function DevStlPage() {
       JSON.stringify(
         {
           validateMesh: meshReport,
+          compileIssues: compiled.compileIssues,
+          unsupportedChars: compiled.unsupportedChars,
           compileTimeMs: Number(compiled.compileTimeMs.toFixed(2)),
         },
         null,
