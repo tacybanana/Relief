@@ -17,8 +17,8 @@ export const chartSemanticDataSchema = z
     /** Points in the source chart's axis units. */
     dataPoints: z.array(
       z.strictObject({
-        /** Point label or category for a bar chart. */
-        label: z.string(),
+        /** Optional point label, used for the category in a bar chart. */
+        label: z.string().optional(),
         /** Horizontal value in source x-axis units. */
         x: z.number(),
         /** Vertical value in source y-axis units. */
@@ -101,8 +101,8 @@ export interface CollisionIssue {
   measuredGapMm: number;
   /** Required gap in mm. */
   requiredGapMm: number;
-  /** Identifiers of the two elements involved. */
-  elementIds: [string, string];
+  /** Identifiers of the elements involved. */
+  elementIds: [string] | [string, string];
 }
 
 export interface ValidationReport {
