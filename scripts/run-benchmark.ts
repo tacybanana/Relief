@@ -58,6 +58,26 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const samplesDir = path.join(repoRoot, "public", "samples");
 const outPath = path.join(repoRoot, "src", "data", "benchmarkCases.ts");
 
+function loadEnvLocalIfPresent(): void {
+  const envPath = path.join(repoRoot, ".env.local");
+  if (!existsSync(envPath)) return;
+  // Strip UTF-8 BOM so line 1 (e.g. GEMINI_API_KEY) is not prefixed with \uFEFF.
+  const raw = readFileSync(envPath, "utf8").replace(/^\uFEFF/, "");
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const val = trimmed.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, "$2");
+    if (!process.env[key]) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadEnvLocalIfPresent();
+
 type BenchmarkChartType = "bar" | "line" | "scatter" | "unsupported";
 
 interface BenchmarkVisionAccuracy {
