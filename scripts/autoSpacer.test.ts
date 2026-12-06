@@ -85,10 +85,15 @@ const IMPOSSIBLE_BAR_40: ChartSemanticData = {
   audioScript: "Forty long-label bars.",
 };
 
-test("already-PASS sample returns PASS with zero steps", () => {
+test("already-PASS sample returns PASS with zero steps and dataChanged=false", () => {
   const res = autoSpace(CLEAN_BAR, DEFAULT_PLATE_CONFIG);
   assert.equal(res.report.status, "PASS");
   assert.equal(res.steps.length, 0);
+  assert.equal(res.dataChanged, false);
+  assert.deepEqual(res.finalPlateMm, {
+    widthMm: DEFAULT_PLATE_CONFIG.plateWidthMm,
+    depthMm: DEFAULT_PLATE_CONFIG.plateDepthMm,
+  });
   assert.equal(res.config.plateWidthMm, DEFAULT_PLATE_CONFIG.plateWidthMm);
 });
 
@@ -102,12 +107,14 @@ test("dense 12-bar chart FAILS at default and PASSES after widening", () => {
   const res = autoSpace(DENSE_BAR_12, DEFAULT_PLATE_CONFIG);
   assert.equal(res.report.status, "PASS");
   assert.equal(res.report.mesh.ok, true);
+  assert.equal(res.dataChanged, false);
   assert.ok(res.config.plateWidthMm > DEFAULT_PLATE_CONFIG.plateWidthMm);
+  assert.ok(res.finalPlateMm.widthMm <= DEFAULT_AUTO_SPACE_LIMITS.maxPlateWidthMm);
   assert.ok(res.steps.some((s) => s.action === "widen-width"));
   assert.equal(res.data.dataPoints.length, 12);
 });
 
-test("dense 200-point zigzag line FAILS at default and PASSES after RDP simplification keeping endpoints", () => {
+test("dense 200-point zigzag line FAILS at default and PASSES with RDP metrics at <= 220x220", () => {
   const initial = validateChart(
     compileChart(DENSE_LINE_200, DEFAULT_PLATE_CONFIG),
     DEFAULT_PLATE_CONFIG,
@@ -117,8 +124,14 @@ test("dense 200-point zigzag line FAILS at default and PASSES after RDP simplifi
   const res = autoSpace(DENSE_LINE_200, DEFAULT_PLATE_CONFIG);
   assert.equal(res.report.status, "PASS");
   assert.equal(res.report.mesh.ok, true);
-  assert.ok(res.steps.some((s) => s.action === "simplify-line"));
-  assert.ok(res.data.dataPoints.length < 200);
+  assert.equal(res.dataChanged, true);
+  assert.ok(res.finalPlateMm.widthMm <= 220 && res.finalPlateMm.depthMm <= 220);
+  const lineStep = res.steps.find((s) => s.action === "simplify-line");
+  assert.ok(lineStep && lineStep.action === "simplify-line");
+  assert.ok(lineStep.pointsAfter < lineStep.pointsBefore);
+  assert.ok(lineStep.epsilonMm > 0);
+  assert.ok(lineStep.maxDeviationMm >= 0 && lineStep.maxDeviationData >= 0);
+  assert.ok(res.summary.includes("Simplified"));
   assert.deepEqual(res.data.dataPoints[0], DENSE_LINE_200.dataPoints[0]);
   assert.deepEqual(
     res.data.dataPoints[res.data.dataPoints.length - 1],
@@ -126,18 +139,45 @@ test("dense 200-point zigzag line FAILS at default and PASSES after RDP simplifi
   );
 });
 
-test("dense clustered scatter FAILS at default and PASSES after cluster merge", () => {
+test("dense clustered scatter FAILS at default and PASSES after cluster merge keeping min/max anchors", () => {
+  const clusteredWithInterior: ChartSemanticData = {
+    ...DENSE_SCATTER,
+    dataPoints: [
+      { x: 0, y: 0, label: "Min" },
+      { x: 40, y: 50, label: "C1" },
+      { x: 40.3, y: 50.2, label: "C2" },
+      { x: 40.6, y: 50.1, label: "C3" },
+      { x: 100, y: 100, label: "Max" },
+    ],
+  };
   const initial = validateChart(
-    compileChart(DENSE_SCATTER, DEFAULT_PLATE_CONFIG),
+    compileChart(clusteredWithInterior, DEFAULT_PLATE_CONFIG),
     DEFAULT_PLATE_CONFIG,
   );
   assert.equal(initial.status, "FAIL");
 
-  const res = autoSpace(DENSE_SCATTER, DEFAULT_PLATE_CONFIG);
+  const res = autoSpace(clusteredWithInterior, DEFAULT_PLATE_CONFIG);
   assert.equal(res.report.status, "PASS");
   assert.equal(res.report.mesh.ok, true);
-  assert.ok(res.steps.some((s) => s.action === "merge-scatter"));
-  assert.ok(res.data.dataPoints.length < DENSE_SCATTER.dataPoints.length);
+  assert.equal(res.dataChanged, true);
+  assert.ok(res.finalPlateMm.widthMm <= 220 && res.finalPlateMm.depthMm <= 220);
+  const mergeStep = res.steps.find((s) => s.action === "merge-scatter");
+  assert.ok(mergeStep && mergeStep.action === "merge-scatter");
+  assert.ok(mergeStep.mergedClusters.length >= 1);
+  assert.equal(mergeStep.mergedClusters[0].resultPoint.merged, true);
+  assert.equal(mergeStep.mergedClusters[0].resultPoint.label, "C1");
+  // Global min/max anchors remain unmerged.
+  assert.ok(res.data.dataPoints.some((p) => p.x === 0 && p.y === 0));
+  assert.ok(res.data.dataPoints.some((p) => p.x === 100 && p.y === 100));
+});
+
+test("bedWarning is emitted when plate exceeds explicit small bed limits", () => {
+  const res = autoSpace(DENSE_BAR_12, { ...DEFAULT_PLATE_CONFIG, plateWidthMm: 200 }, {
+    maxPlateWidthMm: 180,
+    maxPlateDepthMm: 180,
+    maxIterations: 12,
+  });
+  assert.ok(res.bedWarning && res.bedWarning.includes("180x180"));
 });
 
 test("impossible 40-bar chart ends FAIL within maxIterations with steps", () => {
