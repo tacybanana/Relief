@@ -9,26 +9,60 @@ import { downloadStl, exportGroupToStl } from "@/lib/compiler/stlExporter";
 import { validateMesh } from "@/lib/validator/meshValidator";
 import type { ChartSemanticData, ValidationReport } from "@/types/tactile";
 
-const SAMPLE_BAR_CHART: ChartSemanticData = {
-  chartType: "bar",
-  title: "Planet Gravity",
-  xAxisLabel: "Planet",
-  yAxisLabel: "m/s2",
-  dataPoints: [
-    { label: "Mer", x: 1, y: 3.7 },
-    { label: "Ven", x: 2, y: 8.9 },
-    { label: "Ear", x: 3, y: 9.8 },
-    { label: "Mar", x: 4, y: 3.7 },
-    { label: "Jup", x: 5, y: 24.8 },
-  ],
-  confidence: 1,
-  audioScript:
-    "Bar chart of surface gravity for five planets: Mercury, Venus, Earth, Mars, and Jupiter.",
+type SampleKey = "bar" | "line" | "scatter";
+
+const SAMPLES: Record<SampleKey, ChartSemanticData> = {
+  bar: {
+    chartType: "bar",
+    title: "Planet Gravity",
+    xAxisLabel: "Planet",
+    yAxisLabel: "m/s2",
+    dataPoints: [
+      { label: "Mer", x: 1, y: 3.7 },
+      { label: "Ven", x: 2, y: 8.9 },
+      { label: "Ear", x: 3, y: 9.8 },
+      { label: "Mar", x: 4, y: 3.7 },
+      { label: "Jup", x: 5, y: 24.8 },
+    ],
+    confidence: 1,
+    audioScript: "Bar chart of surface gravity for five planets.",
+  },
+  line: {
+    chartType: "line",
+    title: "Velocity vs Time",
+    xAxisLabel: "Time s",
+    yAxisLabel: "m/s",
+    dataPoints: [
+      { x: 0, y: 0 },
+      { x: 2, y: 4.5 },
+      { x: 4, y: 3.2 },
+      { x: 6, y: 9.8 },
+      { x: 8, y: 12.1 },
+    ],
+    confidence: 1,
+    audioScript: "Line chart of velocity over time.",
+  },
+  scatter: {
+    chartType: "scatter",
+    title: "Height vs Mass",
+    xAxisLabel: "Mass kg",
+    yAxisLabel: "Height cm",
+    dataPoints: [
+      { x: 45, y: 152 },
+      { x: 58, y: 165 },
+      { x: 64, y: 171 },
+      { x: 75, y: 179 },
+      { x: 88, y: 185 },
+    ],
+    confidence: 1,
+    audioScript: "Scatter plot of height versus mass.",
+  },
 };
 
 export default function DevStlPage() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const compiledRef = useRef<CompileChartResult | null>(null);
+  const [sampleKey, setSampleKey] = useState<SampleKey>("bar");
   const [statusText, setStatusText] = useState<string>("Compiling tactile plate...");
   const [elementCount, setElementCount] = useState<number>(0);
 
@@ -36,13 +70,15 @@ export default function DevStlPage() {
     const container = containerRef.current;
     if (!container) return;
 
-    const compiled = compileChart(SAMPLE_BAR_CHART, DEFAULT_PLATE_CONFIG);
+    const compiled = compileChart(SAMPLES[sampleKey], DEFAULT_PLATE_CONFIG);
     compiledRef.current = compiled;
     const meshReport: ValidationReport["mesh"] = validateMesh(compiled.group);
     setElementCount(compiled.elements.length);
     setStatusText(
       JSON.stringify(
         {
+          chartType: sampleKey,
+          elementCount: compiled.elements.length,
           validateMesh: meshReport,
           compileIssues: compiled.compileIssues,
           unsupportedChars: compiled.unsupportedChars,
@@ -62,8 +98,8 @@ export default function DevStlPage() {
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 1000);
     const cx = DEFAULT_PLATE_CONFIG.plateWidthMm / 2;
     const cy = DEFAULT_PLATE_CONFIG.plateDepthMm / 2;
-    camera.position.set(cx, cy - 120, 140);
-    camera.up.set(0, 0, 1);
+    camera.position.set(cx, cy, 185);
+    camera.up.set(0, 1, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(width, height);
@@ -115,32 +151,48 @@ export default function DevStlPage() {
       scene.remove(compiled.group);
       compiledRef.current = null;
     };
-  }, []);
+  }, [sampleKey]);
 
   const handleDownload = () => {
     const compiled =
-      compiledRef.current ?? compileChart(SAMPLE_BAR_CHART, DEFAULT_PLATE_CONFIG);
+      compiledRef.current ?? compileChart(SAMPLES[sampleKey], DEFAULT_PLATE_CONFIG);
     const stlBuffer = exportGroupToStl(compiled.group);
-    downloadStl(stlBuffer, "relief-phase1-planet-gravity.stl");
+    downloadStl(stlBuffer, `relief-phase2-${sampleKey}.stl`);
   };
 
   return (
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col gap-4 p-6 font-mono text-sm">
-      <div className="flex items-center justify-between border-b border-slate-300 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-300 pb-3">
         <div>
-          <h1 className="text-base font-semibold">Relief /dev/stl — Phase 1 Verification</h1>
+          <h1 className="text-base font-semibold">Relief /dev/stl — Phase 2 Verification</h1>
           <p className="text-xs text-slate-600">
             Plate: {DEFAULT_PLATE_CONFIG.plateWidthMm} × {DEFAULT_PLATE_CONFIG.plateDepthMm} ×{" "}
             {DEFAULT_PLATE_CONFIG.plateThicknessMm} mm | Elements: {elementCount}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleDownload}
-          className="border border-slate-900 bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-700"
-        >
-          Download .STL
-        </button>
+        <div className="flex items-center gap-2">
+          {(["bar", "line", "scatter"] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setSampleKey(key)}
+              className={`border px-3 py-2 text-xs font-medium uppercase ${
+                sampleKey === key
+                  ? "border-slate-900 bg-slate-900 text-white"
+                  : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+              }`}
+            >
+              {key}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="border border-emerald-700 bg-emerald-700 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-600"
+          >
+            Download .STL
+          </button>
+        </div>
       </div>
 
       <div
