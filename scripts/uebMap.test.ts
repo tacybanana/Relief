@@ -152,6 +152,66 @@ test("leading .5 puts the numeric indicator before the decimal point", () => {
   ]);
 });
 
+test("18-24 keeps a hyphen and a fresh numeric indicator", () => {
+  assert.deepEqual(textToBraille("18-24").cells, [
+    [3, 4, 5, 6],
+    [1],
+    [1, 2, 5],
+    [3, 6],
+    [3, 4, 5, 6],
+    [1, 2],
+    [1, 4, 5],
+  ]);
+});
+
+test("1-5 keeps a hyphen between numbers", () => {
+  assert.deepEqual(textToBraille("1-5").cells, [
+    [3, 4, 5, 6],
+    [1],
+    [3, 6],
+    [3, 4, 5, 6],
+    [1, 5],
+  ]);
+});
+
+test("2020-2024 keeps a hyphen between ranges", () => {
+  assert.deepEqual(textToBraille("2020-2024").cells, [
+    [3, 4, 5, 6],
+    [1, 2],
+    [2, 4, 5],
+    [1, 2],
+    [2, 4, 5],
+    [3, 6],
+    [3, 4, 5, 6],
+    [1, 2],
+    [2, 4, 5],
+    [1, 2],
+    [1, 4, 5],
+  ]);
+});
+
+test("a-5 keeps a hyphen after a letter", () => {
+  assert.deepEqual(textToBraille("a-5").cells, [
+    [1],
+    [3, 6],
+    [3, 4, 5, 6],
+    [1, 5],
+  ]);
+});
+
+test("(-5) still uses the minus sign after a parenthesis", () => {
+  assert.deepEqual(textToBraille("(-5)").cells, [
+    [5],
+    [1, 2, 6],
+    [5],
+    [3, 6],
+    [3, 4, 5, 6],
+    [1, 5],
+    [5],
+    [3, 4, 5],
+  ]);
+});
+
 test("unsupported character is reported, not thrown", () => {
   assert.deepEqual(textToBraille("€"), { cells: [], unsupported: ["€"] });
 });

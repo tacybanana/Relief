@@ -13,7 +13,8 @@
  * - Numeric indicator (3-4-5-6) and a-j digits: section 6. Numeric indicator
  *   before a leading decimal point: 6.4.1. Comma/period continue numeric mode:
  *   6.2.1, 6.3.1. Grade 1 indicator after a digit/period/comma: 6.5.2.
- * - Minus sign (dot 5 then 3-6): 3.17, 11.2. Hyphen (3-6): 7.2.
+ * - Minus sign (dot 5 then 3-6): 3.17, 11.2. Hyphen (3-6): 7.2; a hyphen
+ *   terminates numeric mode (6.3.1), so a following number reuses the indicator.
  * - Punctuation: section 7 (period/decimal 2-5-6, comma 2, hyphen 3-6,
  *   colon 2-5, question mark 2-3-6).
  * - Percent 4-6 + 3-5-6, slash 4-5-6 + 3-4, parentheses 5 + 1-2-6 / 5 + 3-4-5.
@@ -85,21 +86,25 @@ function digitToLetter(d: string): string {
   return d === "0" ? "j" : String.fromCharCode(96 + Number(d));
 }
 
-/** A hyphen surrounded by spaces with a digit on each side reads as a minus. */
-function isSpacedMinus(text: string, index: number): boolean {
-  if (text.charAt(index - 1) !== " " || text.charAt(index + 1) !== " ") {
+/**
+ * A "-" is a minus sign only at the start of the text or after a space, "(" or
+ * another operator, and only when a digit (or ".digit") follows. A "-" after a
+ * digit or letter stays a hyphen, so numeric ranges keep dots 3-6.
+ */
+function isMinusSign(text: string, index: number): boolean {
+  const prev = text.charAt(index - 1);
+  const precedingQualifies =
+    index === 0 || prev === " " || prev === "(" || "+-*/=<>×÷".includes(prev);
+  if (!precedingQualifies) {
     return false;
   }
-  let left = index - 1;
-  while (left >= 0 && text.charAt(left) === " ") left--;
-  let right = index + 1;
-  while (right < text.length && text.charAt(right) === " ") right++;
-  return (
-    left >= 0 &&
-    right < text.length &&
-    isDigit(text.charAt(left)) &&
-    isDigit(text.charAt(right))
-  );
+  let next = index + 1;
+  while (next < text.length && text.charAt(next) === " ") next++;
+  const nextChar = text.charAt(next);
+  if (isDigit(nextChar)) {
+    return true;
+  }
+  return nextChar === "." && isDigit(text.charAt(next + 1));
 }
 
 export function textToBraille(text: string): {
@@ -197,8 +202,9 @@ export function textToBraille(text: string): {
 
     if (ch === "-") {
       // Minus sign is dot 5 then 3-6, distinct from the hyphen (3.17, 11.2).
-      // It is used as a sign before a digit or between spaced numbers.
-      if (isDigit(text.charAt(i + 1)) || isSpacedMinus(text, i)) {
+      // A hyphen is not a numeric-mode symbol, so it terminates numeric mode
+      // (6.3.1): 18-24 -> ⠼⠁⠓⠤⠼⠃⠙, with a second numeric indicator.
+      if (isMinusSign(text, i)) {
         cells.push(MINUS_PREFIX);
         cells.push(MINUS_ROOT);
         inNumber = false;
