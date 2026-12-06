@@ -2,10 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type * as THREE from "three";
+import { ArchitectureView } from "@/components/architecture/ArchitectureView";
+import { BenchmarkTable } from "@/components/benchmark/BenchmarkTable";
 import { TopNav, type NavTab } from "@/components/layout/TopNav";
 import { InputPanel } from "@/components/workspace/InputPanel";
 import { InspectorPanel, type AutoSpaceSummary } from "@/components/workspace/InspectorPanel";
 import { TactileViewport, type CameraFocusTarget } from "@/components/workspace/TactileViewport";
+import { BENCHMARK_GROUND_TRUTH } from "@/data/benchmarkGroundTruth";
 import { WORKSPACE_SAMPLES, type SampleFixture } from "@/data/samples";
 import { autoSpace } from "@/lib/compiler/autoSpacer";
 import { compileChart } from "@/lib/compiler/chartGeometry";
@@ -165,6 +168,22 @@ export function WorkspaceView() {
     setCompileVersion((v) => v + 1);
   }, [chartData, plateConfig]);
 
+  const handleLoadBenchmarkCase = useCallback(
+    (file: string) => {
+      const entry = BENCHMARK_GROUND_TRUTH.find((item) => item.file === file);
+      if (!entry) return;
+      stopAudio();
+      setActiveSampleId(null);
+      setChartData(entry.groundTruth);
+      setDataRevision((r) => r + 1);
+      setPlateConfig(DEFAULT_PLATE_CONFIG);
+      setExtractionTimeMs(null);
+      setAutoSpaceResult(null);
+      setActiveTab("workspace");
+    },
+    [stopAudio],
+  );
+
   const handleDownloadStl = useCallback(() => {
     if (chartData.chartType === "unsupported" || report?.status !== "PASS") return;
     const group =
@@ -233,7 +252,11 @@ export function WorkspaceView() {
   }, [handleSelectSample, toggleAudio]);
 
   return (
-    <div className="flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground lg:h-screen lg:overflow-hidden">
+    <div
+      className={`flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground ${
+        activeTab === "workspace" ? "lg:h-screen lg:overflow-hidden" : ""
+      }`}
+    >
       <TopNav
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -288,25 +311,18 @@ export function WorkspaceView() {
           id="panel-benchmark"
           role="tabpanel"
           aria-labelledby="tab-benchmark"
-          className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-6"
+          className="mx-auto flex w-full max-w-7xl flex-1 flex-col p-4 sm:p-6"
         >
-          <h1 className="text-base font-semibold text-slate-950">Benchmark (8 Test Cases)</h1>
-          <div className="border border-border bg-card p-4 text-sm text-slate-800">
-            Interactive 8-case STEM chart benchmark suite will populate in Phase 4.
-          </div>
+          <BenchmarkTable onLoadInWorkspace={handleLoadBenchmarkCase} />
         </main>
       ) : (
         <main
           id="panel-architecture"
           role="tabpanel"
           aria-labelledby="tab-architecture"
-          className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-6"
+          className="mx-auto flex w-full max-w-6xl flex-1 flex-col p-4 sm:p-6"
         >
-          <h1 className="text-base font-semibold text-slate-950">Architecture</h1>
-          <div className="border border-border bg-card p-4 text-sm text-slate-800">
-            Vision LLM extraction boundary, deterministic BANA Braille/3D compiler, and honest
-            limitations documentation will populate in Phase 4.
-          </div>
+          <ArchitectureView />
         </main>
       )}
     </div>
