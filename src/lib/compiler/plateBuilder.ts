@@ -46,6 +46,7 @@ export interface PlateLayoutOptions {
   hasXAxisLabel?: boolean;
   hasYAxisLabel?: boolean;
   yTickLabelMaxWidthMm?: number;
+  categoryLabelLineCount?: number;
 }
 
 /**
@@ -60,6 +61,7 @@ export function getPlotBounds(
     hasXAxisLabel?: boolean;
     hasYAxisLabel?: boolean;
     yTickLabelMaxWidthMm?: number;
+    categoryLabelLineCount?: number;
   },
 ): PlotBoundsMm {
   const halfTick = config.tickLengthMm / 2;
@@ -70,8 +72,14 @@ export function getPlotBounds(
   const hasXAxisLabel = options?.hasXAxisLabel ?? false;
   const hasYAxisLabel = options?.hasYAxisLabel ?? false;
   const yTickLabelMaxWidthMm = options?.yTickLabelMaxWidthMm ?? 0;
+  const categoryLabelLineCount = Math.max(
+    1,
+    Math.floor(options?.categoryLabelLineCount ?? 1),
+  );
+  const extraCategoryLines = (categoryLabelLineCount - 1) * config.brailleLineSpacingMm;
 
-  const categoryBand = halfTick + config.minBrailleClearanceMm + fullBrailleHeight;
+  const categoryBand =
+    halfTick + config.minBrailleClearanceMm + fullBrailleHeight + extraCategoryLines;
   const xLabelBand = hasXAxisLabel ? config.minBrailleClearanceMm + fullBrailleHeight : 0;
 
   const originXMm = Math.max(
@@ -105,7 +113,8 @@ export function getPlotBounds(
     config.minBrailleClearanceMm -
     fullBrailleHeight -
     config.minBrailleClearanceMm -
-    dotRadius;
+    dotRadius -
+    extraCategoryLines;
 
   return {
     originXMm,
@@ -206,6 +215,7 @@ export function buildPlate(
     hasXAxisLabel: options?.hasXAxisLabel,
     hasYAxisLabel: options?.hasYAxisLabel,
     yTickLabelMaxWidthMm: options?.yTickLabelMaxWidthMm,
+    categoryLabelLineCount: options?.categoryLabelLineCount,
   });
   const halfAxis = config.axisWidthMm / 2;
   const structuralElements: StructuralElementBounds[] = [];
