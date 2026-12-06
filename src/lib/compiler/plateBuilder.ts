@@ -23,15 +23,26 @@ export interface PlateBuildResult {
  * reserving bottom/left space for tick marks + Braille labels and top space
  * for the Braille title + top-right orientation chamfer.
  */
-export function getPlotBounds(config: PlateConfig = DEFAULT_PLATE_CONFIG): PlotBoundsMm {
+export function getPlotBounds(
+  config: PlateConfig = DEFAULT_PLATE_CONFIG,
+  titleLineCount = 1,
+): PlotBoundsMm {
   const halfTick = config.tickLengthMm / 2;
+  const dotRadius = config.brailleDotBaseDiameterMm / 2;
   const brailleCellHeight = config.brailleDotSpacingMm * 2;
-  const labelBand = halfTick + config.minBrailleClearanceMm + brailleCellHeight;
+  const labelBand = halfTick + config.minBrailleClearanceMm + brailleCellHeight + 2 * dotRadius;
+  const effectiveTitleLines = Math.max(1, titleLineCount);
 
-  const originXMm = config.marginMm + labelBand + 8;
-  const originYMm = config.marginMm + labelBand + 4;
+  const originXMm = config.marginMm + halfTick + config.minBrailleClearanceMm + 8;
+  const originYMm = config.marginMm + labelBand + 2;
   const maxXMm = config.plateWidthMm - config.marginMm - config.cornerNotchMm;
-  const maxYMm = config.plateDepthMm - config.marginMm - brailleCellHeight - config.minBrailleClearanceMm - 4;
+  const titleOriginYMm = config.plateDepthMm - config.marginMm - dotRadius;
+  const titleBottomEdgeMm =
+    titleOriginYMm -
+    (effectiveTitleLines - 1) * config.brailleLineSpacingMm -
+    brailleCellHeight -
+    dotRadius;
+  const maxYMm = titleBottomEdgeMm - config.minBrailleClearanceMm - config.axisWidthMm / 2;
 
   return {
     originXMm,
@@ -41,8 +52,8 @@ export function getPlotBounds(config: PlateConfig = DEFAULT_PLATE_CONFIG): PlotB
     widthMm: Math.max(10, maxXMm - originXMm),
     heightMm: Math.max(10, maxYMm - originYMm),
     titleOriginMm: {
-      xMm: config.marginMm,
-      yMm: config.plateDepthMm - config.marginMm,
+      xMm: config.marginMm + dotRadius,
+      yMm: titleOriginYMm,
     },
   };
 }
@@ -81,7 +92,7 @@ export function createRaisedBoxMesh(
  */
 export function buildPlate(
   config: PlateConfig = DEFAULT_PLATE_CONFIG,
-  tickPositions?: { xMm?: number[]; yMm?: number[] },
+  tickPositions?: { xMm?: number[]; yMm?: number[]; titleLineCount?: number },
 ): PlateBuildResult {
   const group = new THREE.Group();
   group.name = "tactile-plate";
@@ -119,7 +130,7 @@ export function buildPlate(
   baseMesh.name = "baseplate";
   group.add(baseMesh);
 
-  const plotBounds = getPlotBounds(config);
+  const plotBounds = getPlotBounds(config, tickPositions?.titleLineCount ?? 1);
   const halfAxis = config.axisWidthMm / 2;
 
   // X-axis (horizontal) and Y-axis (vertical) joined cleanly at origin.
