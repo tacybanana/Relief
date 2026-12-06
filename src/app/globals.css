@@ -5,6 +5,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+    --font-sans: var(--font-sans);
+    --font-mono: var(--font-mono);
     --font-heading: var(--font-sans);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
@@ -125,4 +127,29 @@
   html {
     @apply font-sans;
     }
+}
+
+/* High-Contrast CAD Mode (>= 7:1 contrast across surfaces, borders, and telemetry) */
+html[data-high-contrast="true"] {
+  --background: #ffffff;
+  --foreground: #000000;
+  --card: #ffffff;
+  --card-foreground: #000000;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #000000;
+  --muted: #f1f5f9;
+  --muted-foreground: #000000;
+  --border: #000000;
+  --input: #000000;
+  --ring: #000000;
+}
+
+html[data-high-contrast="true"] body {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+html[data-high-contrast="true"] *:focus-visible {
+  outline: 3px solid #000000 !important;
+  outline-offset: 2px;
 }
