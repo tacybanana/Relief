@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
 // @ts-expect-error TS5097: Node --experimental-strip-types requires .ts extension
-import { compileChart } from "../src/lib/compiler/chartGeometry.ts";
+import { compileChart, computeNiceTicks, formatTickValue } from "../src/lib/compiler/chartGeometry.ts";
 // @ts-expect-error TS5097: Node --experimental-strip-types requires .ts extension
 import { DEFAULT_PLATE_CONFIG } from "../src/lib/compiler/plateConfig.ts";
 // @ts-expect-error TS5097: Node --experimental-strip-types requires .ts extension
@@ -464,4 +464,46 @@ test("unsupported chart: does not throw and returns empty plate with compileIssu
   assert.equal(validateMesh(res.group).ok, true);
   assert.ok(res.compileIssues.length >= 1);
   assert.equal(res.elements.some((el) => el.kind === "bar" || el.kind === "line-segment" || el.kind === "scatter-point"), false);
+});
+
+test("nice tick values and compact formatting across sample ranges", () => {
+  assert.deepEqual(computeNiceTicks(0, 9.8), [0, 2, 4, 6, 8, 10]);
+  assert.deepEqual(computeNiceTicks(0, 24.8), [0, 10, 20, 30]);
+  assert.deepEqual(computeNiceTicks(45, 88), [40, 60, 80, 100]);
+  assert.deepEqual(computeNiceTicks(-5, 5), [-5, 0, 5]);
+  assert.equal(formatTickValue(2.5), "2.5");
+  assert.equal(formatTickValue(-0), "0");
+  assert.equal(formatTickValue(0.30000000000000004), "0.3");
+});
+
+test("Braille Y-tick (all types) and X-tick (line/scatter) labels are in-bounds and >= 3 mm clear", () => {
+  const barRes = compileChart(SAMPLE_CHART, DEFAULT_PLATE_CONFIG);
+  assert.ok(barRes.elements.some((el) => el.id.startsWith("braille-y-tick-")));
+  assert.equal(barRes.elements.some((el) => el.id.startsWith("braille-x-tick-")), false);
+
+  for (const sample of [SAMPLE_CHART, SAMPLE_LINE_CHART, SAMPLE_SCATTER_CHART]) {
+    const res = compileChart(sample, DEFAULT_PLATE_CONFIG);
+    assert.equal(res.compileIssues.length, 0, `Unexpected issues for ${sample.chartType}`);
+    assertAllVerticesInPlateBounds(res.group);
+    assert.ok(res.elements.some((el) => el.id.startsWith("braille-y-tick-")));
+    if (sample.chartType !== "bar") {
+      assert.ok(res.elements.some((el) => el.id.startsWith("braille-x-tick-")));
+    }
+
+    const brailleLabels = res.elements.filter(
+      (el) => el.kind === "braille-title" || el.kind === "braille-label",
+    );
+    const nonBraille = res.elements.filter(
+      (el) => el.kind !== "braille-title" && el.kind !== "braille-label",
+    );
+    for (const br of brailleLabels) {
+      for (const nb of nonBraille) {
+        const gap = rectGap2D(br.boundsMm, nb.boundsMm);
+        assert.ok(
+          gap >= DEFAULT_PLATE_CONFIG.minBrailleClearanceMm - 1e-4,
+          `${sample.chartType}: ${br.id} too close to ${nb.id}: ${gap.toFixed(3)} mm`,
+        );
+      }
+    }
+  }
 });
