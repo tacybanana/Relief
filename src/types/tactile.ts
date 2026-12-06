@@ -74,6 +74,16 @@ export interface PlateConfig {
   axisWidthMm: number;
   /** Axis height in mm. */
   axisHeightMm: number;
+  /** Total tick mark length across axis in mm. */
+  tickLengthMm: number;
+  /** Raised data relief height (bars/curves) above plate top in mm. */
+  dataReliefHeightMm: number;
+  /** Scatter point symbol diameter in mm. */
+  pointDiameterMm: number;
+  /** Minimum bar width in mm for bar charts. */
+  minBarWidthMm: number;
+  /** Top-right corner 45-degree orientation chamfer size in mm. */
+  cornerNotchMm: number;
   /** Plate edge margin in mm. */
   marginMm: number;
 }
