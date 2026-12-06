@@ -19,7 +19,7 @@ function StatusBadge({ status }: { status: BenchmarkCase["status"] }) {
     );
   }
   return (
-    <span className="inline-block border border-[#EF4444] bg-[#FEE2E2] px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-[#991B1B]">
+    <span className="inline-block border border-[#EF4444] bg-[#FEE2E2] px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-[#7F1D1D]">
       {status === "unsupported" ? "UNSUPPORTED" : "FAIL"}
     </span>
   );

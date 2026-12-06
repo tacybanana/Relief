@@ -24,6 +24,7 @@ interface InspectorPanelProps {
   report: ValidationReport | null;
   unsupportedChars: string[];
   autoSpaceResult: AutoSpaceSummary | null;
+  plateResetNotice: string | null;
   audioPlaying: boolean;
   onToggleAudio: () => void;
   onAutoSpace: () => void;
@@ -36,6 +37,7 @@ export function InspectorPanel({
   report,
   unsupportedChars,
   autoSpaceResult,
+  plateResetNotice,
   audioPlaying,
   onToggleAudio,
   onAutoSpace,
@@ -70,7 +72,7 @@ export function InspectorPanel({
 
         <div aria-live="polite" className="flex flex-col gap-2">
           {isUnsupported ? (
-            <div className="flex items-center justify-between border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-[#991B1B]">
+            <div className="flex items-center justify-between border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-[#7F1D1D]">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase">
                 <XCircle className="h-4 w-4" aria-hidden="true" />
                 <span>UNSUPPORTED</span>
@@ -86,7 +88,7 @@ export function InspectorPanel({
               <span className="font-mono text-xs font-semibold">0 issues</span>
             </div>
           ) : (
-            <div className="flex items-center justify-between border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-[#991B1B]">
+            <div className="flex items-center justify-between border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-[#7F1D1D]">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase">
                 <XCircle className="h-4 w-4" aria-hidden="true" />
                 <span>FAIL — Tactile Conflict</span>
@@ -99,7 +101,7 @@ export function InspectorPanel({
         </div>
 
         {isUnsupported && (
-          <div className="border border-[#EF4444] bg-[#FEE2E2] p-2.5 text-xs text-[#991B1B]">
+          <div className="border border-[#EF4444] bg-[#FEE2E2] p-2.5 text-xs text-[#7F1D1D]">
             {chartData.unsupportedReason ??
               "This image is not a quantitative bar, line, or scatter chart."}
           </div>
@@ -138,6 +140,16 @@ export function InspectorPanel({
               ? "Download disabled: unsupported diagram cannot be compiled to STL."
               : "Download disabled: resolve tactile conflicts or run Auto-Space until PASS."}
           </p>
+        )}
+
+        {plateResetNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="border border-border bg-slate-50 p-2 font-mono text-[11px] text-slate-900"
+          >
+            {plateResetNotice}
+          </div>
         )}
 
         {autoSpaceResult && (

@@ -3,7 +3,11 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { AlertCircle, FileSpreadsheet, ImageUp, Loader2, Plus, Trash2 } from "lucide-react";
 import { WORKSPACE_SAMPLES, type SampleFixture } from "@/data/samples";
-import { commitNumericInput, parseLiveNumericInput } from "@/lib/utils/parseNumericInput";
+import {
+  commitNumericInput,
+  isInvalidNumericDraft,
+  parseLiveNumericInput,
+} from "@/lib/utils/parseNumericInput";
 import type { ChartSemanticData } from "@/types/tactile";
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -231,7 +235,7 @@ export function InputPanel({
         {uploadError && (
           <div
             role="alert"
-            className="flex items-start gap-2 border border-[#991B1B] bg-[#FEE2E2] p-2 text-xs text-[#991B1B]"
+            className="flex items-start gap-2 border border-[#EF4444] bg-[#FEE2E2] p-2 text-xs text-[#7F1D1D]"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{uploadError}</span>
@@ -330,8 +334,12 @@ export function InputPanel({
               </thead>
               <tbody>
                 {chartData.dataPoints.map((pt, idx) => {
-                  const xVal = drafts[cellKey(idx, "x")] ?? formatEditableNumber(pt.x);
-                  const yVal = drafts[cellKey(idx, "y")] ?? formatEditableNumber(pt.y);
+                  const xDraft = drafts[cellKey(idx, "x")];
+                  const yDraft = drafts[cellKey(idx, "y")];
+                  const xVal = xDraft ?? formatEditableNumber(pt.x);
+                  const yVal = yDraft ?? formatEditableNumber(pt.y);
+                  const xInvalid = xDraft !== undefined && isInvalidNumericDraft(xDraft);
+                  const yInvalid = yDraft !== undefined && isInvalidNumericDraft(yDraft);
                   return (
                     <tr key={idx} className="border-b border-border last:border-b-0">
                       {chartData.chartType === "bar" && (
@@ -350,10 +358,13 @@ export function InputPanel({
                           type="text"
                           inputMode="decimal"
                           aria-label={`Row ${idx + 1} x`}
+                          aria-invalid={xInvalid || undefined}
                           value={xVal}
                           onChange={(e) => handleNumericChange(idx, "x", e.target.value)}
                           onBlur={() => handleNumericBlur(idx, "x")}
-                          className="w-full border border-slate-300 bg-white px-1.5 py-0.5 text-slate-950"
+                          className={`w-full border bg-white px-1.5 py-0.5 text-slate-950 ${
+                            xInvalid ? "border-[#991B1B]" : "border-slate-300"
+                          }`}
                         />
                       </td>
                       <td className="p-1">
@@ -361,10 +372,13 @@ export function InputPanel({
                           type="text"
                           inputMode="decimal"
                           aria-label={`Row ${idx + 1} y`}
+                          aria-invalid={yInvalid || undefined}
                           value={yVal}
                           onChange={(e) => handleNumericChange(idx, "y", e.target.value)}
                           onBlur={() => handleNumericBlur(idx, "y")}
-                          className="w-full border border-slate-300 bg-white px-1.5 py-0.5 text-slate-950"
+                          className={`w-full border bg-white px-1.5 py-0.5 text-slate-950 ${
+                            yInvalid ? "border-[#991B1B]" : "border-slate-300"
+                          }`}
                         />
                       </td>
                       <td className="p-1 text-center">
@@ -382,6 +396,13 @@ export function InputPanel({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {Object.values(drafts).some((d) => isInvalidNumericDraft(d)) && (
+          <div role="status" aria-live="polite" className="text-[11px] font-medium text-[#991B1B]">
+            Invalid number — use digits with optional &apos;.&apos; or a single &apos;,&apos;
+            decimal separator.
           </div>
         )}
       </section>

@@ -172,28 +172,30 @@ export function TactileViewport({
 
     fitCameraToPlate(camera, controls, configRef.current, presetRef.current);
 
-    (
-      window as unknown as {
-        __reliefGetPlateNdc?: () => { maxAbsX: number; maxAbsY: number };
-      }
-    ).__reliefGetPlateNdc = () => {
-      const cfg = configRef.current;
-      camera.updateMatrixWorld(true);
-      const pts = [
-        new THREE.Vector3(0, 0, cfg.plateThicknessMm),
-        new THREE.Vector3(cfg.plateWidthMm, 0, cfg.plateThicknessMm),
-        new THREE.Vector3(cfg.plateWidthMm, cfg.plateDepthMm, cfg.plateThicknessMm),
-        new THREE.Vector3(0, cfg.plateDepthMm, cfg.plateThicknessMm),
-      ];
-      let maxAbsX = 0;
-      let maxAbsY = 0;
-      for (const p of pts) {
-        p.project(camera);
-        maxAbsX = Math.max(maxAbsX, Math.abs(p.x));
-        maxAbsY = Math.max(maxAbsY, Math.abs(p.y));
-      }
-      return { maxAbsX, maxAbsY };
-    };
+    if (process.env.NODE_ENV !== "production") {
+      (
+        window as unknown as {
+          __reliefGetPlateNdc?: () => { maxAbsX: number; maxAbsY: number };
+        }
+      ).__reliefGetPlateNdc = () => {
+        const cfg = configRef.current;
+        camera.updateMatrixWorld(true);
+        const pts = [
+          new THREE.Vector3(0, 0, cfg.plateThicknessMm),
+          new THREE.Vector3(cfg.plateWidthMm, 0, cfg.plateThicknessMm),
+          new THREE.Vector3(cfg.plateWidthMm, cfg.plateDepthMm, cfg.plateThicknessMm),
+          new THREE.Vector3(0, cfg.plateDepthMm, cfg.plateThicknessMm),
+        ];
+        let maxAbsX = 0;
+        let maxAbsY = 0;
+        for (const p of pts) {
+          p.project(camera);
+          maxAbsX = Math.max(maxAbsX, Math.abs(p.x));
+          maxAbsY = Math.max(maxAbsY, Math.abs(p.y));
+        }
+        return { maxAbsX, maxAbsY };
+      };
+    }
 
     let frameId = 0;
     const animate = () => {
@@ -217,7 +219,9 @@ export function TactileViewport({
     return () => {
       cancelAnimationFrame(frameId);
       resizeObserver.disconnect();
-      delete (window as unknown as { __reliefGetPlateNdc?: unknown }).__reliefGetPlateNdc;
+      if (process.env.NODE_ENV !== "production") {
+        delete (window as unknown as { __reliefGetPlateNdc?: unknown }).__reliefGetPlateNdc;
+      }
       disposeObjectTree(plateHolder);
       disposeObjectTree(markerHolder);
       if (gridRef.current) {
@@ -417,7 +421,7 @@ export function TactileViewport({
       </div>
 
       {unsupportedReason && (
-        <div className="pointer-events-none absolute top-3 left-3 z-10 max-w-sm border border-[#991B1B] bg-[#FEE2E2] px-3 py-2 text-xs text-[#991B1B]">
+        <div className="pointer-events-none absolute top-3 left-3 z-10 max-w-sm border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-xs text-[#7F1D1D]">
           {unsupportedReason}
         </div>
       )}

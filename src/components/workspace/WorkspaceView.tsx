@@ -56,6 +56,7 @@ export function WorkspaceView() {
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [unsupportedChars, setUnsupportedChars] = useState<string[]>([]);
   const [autoSpaceResult, setAutoSpaceResult] = useState<AutoSpaceSummary | null>(null);
+  const [plateResetNotice, setPlateResetNotice] = useState<string | null>(null);
 
   const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
@@ -125,6 +126,7 @@ export function WorkspaceView() {
       setPlateConfig(DEFAULT_PLATE_CONFIG);
       setExtractionTimeMs(null);
       setAutoSpaceResult(null);
+      setPlateResetNotice(null);
     },
     [stopAudio],
   );
@@ -138,17 +140,30 @@ export function WorkspaceView() {
       setPlateConfig(DEFAULT_PLATE_CONFIG);
       setExtractionTimeMs(ms);
       setAutoSpaceResult(null);
+      setPlateResetNotice(null);
     },
     [stopAudio],
   );
 
-  const handleChangeChartData = useCallback((next: ChartSemanticData) => {
-    setActiveSampleId(null);
-    setChartData(next);
-    // Reset any Auto-Space plate expansion when the user manually edits table data.
-    setPlateConfig(DEFAULT_PLATE_CONFIG);
-    setAutoSpaceResult(null);
-  }, []);
+  const handleChangeChartData = useCallback(
+    (next: ChartSemanticData) => {
+      const wasAutoSpaced =
+        autoSpaceResult !== null ||
+        plateConfig.plateWidthMm !== DEFAULT_PLATE_CONFIG.plateWidthMm ||
+        plateConfig.plateDepthMm !== DEFAULT_PLATE_CONFIG.plateDepthMm;
+      setActiveSampleId(null);
+      setChartData(next);
+      // Reset any Auto-Space plate expansion when the user manually edits table data.
+      setPlateConfig(DEFAULT_PLATE_CONFIG);
+      setAutoSpaceResult(null);
+      setPlateResetNotice(
+        wasAutoSpaced
+          ? `Plate reset to ${DEFAULT_PLATE_CONFIG.plateWidthMm} x ${DEFAULT_PLATE_CONFIG.plateDepthMm} mm after edit; run Auto-Space again`
+          : null,
+      );
+    },
+    [autoSpaceResult, plateConfig.plateDepthMm, plateConfig.plateWidthMm],
+  );
 
   const handleAutoSpace = useCallback(() => {
     const res = autoSpace(chartData, plateConfig);
@@ -165,6 +180,7 @@ export function WorkspaceView() {
       finalPlateMm: res.finalPlateMm,
       steps: res.steps,
     });
+    setPlateResetNotice(null);
     setCompileVersion((v) => v + 1);
   }, [chartData, plateConfig]);
 
@@ -179,6 +195,7 @@ export function WorkspaceView() {
       setPlateConfig(DEFAULT_PLATE_CONFIG);
       setExtractionTimeMs(null);
       setAutoSpaceResult(null);
+      setPlateResetNotice(null);
       setActiveTab("workspace");
     },
     [stopAudio],
@@ -299,6 +316,7 @@ export function WorkspaceView() {
             report={report}
             unsupportedChars={unsupportedChars}
             autoSpaceResult={autoSpaceResult}
+            plateResetNotice={plateResetNotice}
             audioPlaying={audioPlaying}
             onToggleAudio={toggleAudio}
             onAutoSpace={handleAutoSpace}
