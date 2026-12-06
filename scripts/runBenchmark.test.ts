@@ -101,17 +101,14 @@ test("benchmark results contain no NaN or Infinity", () => {
   }
 });
 
-test("vision extraction is honestly not-run without an API key", () => {
-  const keyConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+test("vision extraction records valid status and honest reason when not-run", () => {
   for (const entry of BENCHMARK_CASES) {
-    if (!keyConfigured) {
-      assert.equal(entry.visionExtraction.status, "not-run");
+    assert.ok(
+      ["not-run", "ok", "error"].includes(entry.visionExtraction.status),
+      `${entry.file}: vision status`,
+    );
+    if (entry.visionExtraction.status === "not-run") {
       assert.equal(entry.visionExtraction.reason, "GEMINI_API_KEY not configured");
-    } else {
-      assert.ok(
-        ["not-run", "ok", "error"].includes(entry.visionExtraction.status),
-        `${entry.file}: vision status`,
-      );
     }
   }
 });

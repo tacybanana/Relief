@@ -12,9 +12,34 @@ import { DEFAULT_PLATE_CONFIG } from "../src/lib/compiler/plateConfig.ts";
 import { BENCHMARK_GROUND_TRUTH } from "../src/data/benchmarkGroundTruth.ts";
 import type { ChartSemanticData } from "../src/types/tactile";
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import * as nodeModule from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const { registerHooks } = nodeModule as unknown as {
+  registerHooks: (hooks: {
+    resolve: (
+      specifier: string,
+      context: unknown,
+      nextResolve: (specifier: string, context: unknown) => { url: string; shortCircuit?: boolean },
+    ) => { url: string; shortCircuit?: boolean };
+  }) => void;
+};
+const srcRootDir = fileURLToPath(new URL("../src", import.meta.url));
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith("@/")) {
+      const base = path.resolve(srcRootDir, specifier.slice(2));
+      for (const candidate of [base, `${base}.ts`, `${base}.tsx`, path.resolve(base, "index.ts")]) {
+        if (existsSync(candidate)) {
+          return { url: pathToFileURL(candidate).href, shortCircuit: true };
+        }
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+});
 
 /**
  * Deterministic benchmark of the compile -> validate -> auto-space -> STL
@@ -33,8 +58,6 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const samplesDir = path.join(repoRoot, "public", "samples");
 const outPath = path.join(repoRoot, "src", "data", "benchmarkCases.ts");
 
-const GEMINI_TIMEOUT_MS = 25_000;
-
 type BenchmarkChartType = "bar" | "line" | "scatter" | "unsupported";
 
 interface BenchmarkVisionAccuracy {
@@ -45,6 +68,7 @@ interface BenchmarkVisionAccuracy {
 
 interface BenchmarkVisionExtraction {
   status: "not-run" | "ok" | "error";
+  provider?: "primary" | "fallback";
   reason?: string;
   extractionTimeMs?: number;
   accuracy?: BenchmarkVisionAccuracy;
@@ -117,7 +141,10 @@ async function runVision(
   entry: (typeof BENCHMARK_GROUND_TRUTH)[number],
 ): Promise<BenchmarkVisionExtraction> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
+  // @ts-expect-error TS5097: Node --experimental-strip-types requires .ts extension
+  const openaiFallback = await import("../src/lib/ai/openaiFallback.ts");
+  const fallbackConfig = openaiFallback.getFallbackProviderConfig();
+  if (!apiKey && !fallbackConfig) {
     return { status: "not-run", reason: "GEMINI_API_KEY not configured" };
   }
 
@@ -134,56 +161,102 @@ async function runVision(
     const { chartSemanticDataSchema } = await import("../src/types/tactile.ts");
 
     const png = readFileSync(path.join(samplesDir, entry.file));
-    const contents = [
-      "Extract the chart semantics from this image.",
-      createPartFromBase64(png.toString("base64"), "image/png"),
-    ];
-    const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
-    const generate = gemini.createGenerateChartContent(apiKey);
+    const base64Image = png.toString("base64");
     const start = performance.now();
-    const extraction = await gemini.generateChartContentWithTimeout(
-      generate,
-      {
-        model,
-        contents,
-        config: {
-          systemInstruction: prompt.chartSystemPrompt,
-          responseMimeType: "application/json",
-          responseJsonSchema: prompt.chartResponseJsonSchema,
-        },
-      },
-      GEMINI_TIMEOUT_MS,
-    );
+    let provider: "primary" | "fallback" = "primary";
+    let responseText: string | undefined;
 
-    if (!extraction.ok) {
-      return {
-        status: "error",
-        reason: extraction.timedOut
-          ? "Gemini extraction service timed out"
-          : "Gemini extraction service failed",
-      };
+    if (!apiKey && fallbackConfig) {
+      provider = "fallback";
+      const fb = await openaiFallback.generateChartContentViaFallback(
+        fallbackConfig,
+        "image/png",
+        base64Image,
+        12_000,
+      );
+      if (!fb.ok) {
+        return {
+          status: "error",
+          provider,
+          reason: fb.timedOut
+            ? "Fallback extraction service timed out"
+            : "Fallback extraction service failed",
+        };
+      }
+      responseText = fb.text;
+    } else if (apiKey) {
+      const contents = [
+        "Extract the chart semantics from this image.",
+        createPartFromBase64(base64Image, "image/png"),
+      ];
+      const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
+      const generate = gemini.createGenerateChartContent(apiKey);
+      const extraction = await gemini.generateChartContentWithTimeout(
+        generate,
+        {
+          model,
+          contents,
+          config: {
+            systemInstruction: prompt.chartSystemPrompt,
+            responseMimeType: "application/json",
+            responseJsonSchema: prompt.chartResponseJsonSchema,
+          },
+        },
+        gemini.getPrimaryTimeoutMs(Boolean(fallbackConfig)),
+      );
+
+      if (extraction.ok) {
+        responseText = extraction.text;
+      } else if (extraction.recoverable && fallbackConfig) {
+        provider = "fallback";
+        const fb = await openaiFallback.generateChartContentViaFallback(
+          fallbackConfig,
+          "image/png",
+          base64Image,
+          12_000,
+        );
+        if (!fb.ok) {
+          return {
+            status: "error",
+            provider,
+            reason: extraction.timedOut
+              ? "Primary timed out and fallback failed"
+              : "Primary failed and fallback failed",
+          };
+        }
+        responseText = fb.text;
+      } else {
+        return {
+          status: "error",
+          provider,
+          reason: extraction.timedOut
+            ? "Gemini extraction service timed out"
+            : "Gemini extraction service failed",
+        };
+      }
     }
 
     const extractionTimeMs = Math.round(performance.now() - start);
     let payload: unknown;
     try {
-      payload = JSON.parse(extraction.text ?? "");
+      payload = JSON.parse(responseText ?? "");
     } catch {
-      return { status: "error", reason: "Gemini returned invalid JSON", extractionTimeMs };
+      return { status: "error", provider, reason: "Vision returned invalid JSON", extractionTimeMs };
     }
 
     const parsed = chartSemanticDataSchema.safeParse(payload);
     if (!parsed.success) {
-      return { status: "error", reason: "Gemini returned invalid chart data", extractionTimeMs };
+      return { status: "error", provider, reason: "Vision returned invalid chart data", extractionTimeMs };
     }
 
     const semanticError = semantics.chartSemanticError(parsed.data);
     if (semanticError) {
-      return { status: "error", reason: semanticError, extractionTimeMs };
+      return { status: "error", provider, reason: semanticError, extractionTimeMs };
     }
 
     return {
       status: "ok",
+      provider,
       extractionTimeMs,
       accuracy: compareAccuracy(entry.groundTruth, parsed.data),
     };
@@ -242,6 +315,7 @@ export interface BenchmarkVisionAccuracy {
 
 export interface BenchmarkVisionExtraction {
   status: "not-run" | "ok" | "error";
+  provider?: "primary" | "fallback";
   reason?: string;
   extractionTimeMs?: number;
   accuracy?: BenchmarkVisionAccuracy;

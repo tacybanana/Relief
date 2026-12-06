@@ -3,7 +3,7 @@
 import { ArrowUpRight } from "lucide-react";
 import { BENCHMARK_CASES, type BenchmarkCase } from "@/data/benchmarkCases";
 
-const BENCHMARK_GENERATED_AT = "2026-12-06T11:44:12.866Z";
+const BENCHMARK_GENERATED_AT = "2026-12-06T20:50:10.196Z";
 const BENCHMARK_NODE_VERSION = "v22.20.0";
 
 interface BenchmarkTableProps {
@@ -82,12 +82,12 @@ export function BenchmarkTable({ onLoadInWorkspace }: BenchmarkTableProps) {
           <tbody className="divide-y divide-border">
             {BENCHMARK_CASES.map((item) => {
               const isUnsupported = item.status === "unsupported";
-              const visionLabel =
-                item.visionExtraction.status === "not-run"
-                  ? `not run: ${item.visionExtraction.reason ?? "GEMINI_API_KEY not configured"}`
-                  : item.visionExtraction.status === "ok"
-                    ? `ok (${item.visionExtraction.extractionTimeMs ?? 0} ms)`
-                    : `error: ${item.visionExtraction.reason ?? "unknown"}`;
+              const vision = item.visionExtraction;
+              const mae =
+                vision.accuracy?.meanAbsoluteYErrorNormalized !== null &&
+                vision.accuracy?.meanAbsoluteYErrorNormalized !== undefined
+                  ? vision.accuracy.meanAbsoluteYErrorNormalized.toFixed(4)
+                  : "—";
 
               return (
                 <tr key={item.file} className="align-top hover:bg-slate-50">
@@ -166,8 +166,29 @@ export function BenchmarkTable({ onLoadInWorkspace }: BenchmarkTableProps) {
                     {isUnsupported ? "—" : `${item.stlBytes.toLocaleString("en-US")} B`}
                   </td>
 
-                  <td className="max-w-[150px] px-2 py-2 font-mono text-[11px] text-slate-800">
-                    {visionLabel}
+                  <td className="max-w-[175px] px-2 py-2 font-mono text-[11px] text-slate-800">
+                    {vision.status === "not-run" ? (
+                      <span>
+                        not run: {vision.reason ?? "GEMINI_API_KEY not configured"}
+                      </span>
+                    ) : vision.status === "ok" ? (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-semibold text-slate-950">
+                          ok ({vision.provider ?? "primary"} ·{" "}
+                          {(vision.extractionTimeMs ?? 0).toLocaleString("en-US")} ms)
+                        </span>
+                        {vision.accuracy && (
+                          <span className="text-[10px] text-slate-700">
+                            type:{vision.accuracy.chartTypeMatch ? "✓" : "✗"} · pts:
+                            {vision.accuracy.pointCountMatch ? "✓" : "✗"} · MAE:{mae}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-[#991B1B]">
+                        error: {vision.reason ?? "unknown"}
+                      </span>
+                    )}
                   </td>
 
                   <td className="px-2.5 py-2 text-right">
