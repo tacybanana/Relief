@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowDownToLine, Box, Grid3x3, RotateCcw } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -44,6 +44,60 @@ function disposeObjectTree(root: THREE.Object3D) {
   materials.forEach((m) => m.dispose());
 }
 
+/**
+ * Fits `camera` and `controls` to the plate bounding box using the tighter of
+ * vertical and horizontal FOV with ~14% margin so all 4 corners stay within |NDC| <= 0.95.
+ */
+function fitCameraToPlate(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControls,
+  config: PlateConfig,
+  preset: "top" | "iso",
+) {
+  const w = config.plateWidthMm;
+  const d = config.plateDepthMm;
+  const h = config.plateThicknessMm + 2;
+  const target = new THREE.Vector3(w / 2, d / 2, config.plateThicknessMm / 2);
+
+  const dir =
+    preset === "top"
+      ? new THREE.Vector3(0, 0, 1)
+      : new THREE.Vector3(0, -0.65, 0.78).normalize();
+  const worldUp =
+    preset === "top" ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
+
+  const right = new THREE.Vector3().crossVectors(worldUp, dir).normalize();
+  const camUp = new THREE.Vector3().crossVectors(dir, right).normalize();
+
+  let maxRight = 0;
+  let maxUp = 0;
+  let maxForward = 0;
+  const corner = new THREE.Vector3();
+
+  for (const x of [0, w]) {
+    for (const y of [0, d]) {
+      for (const z of [0, h]) {
+        corner.set(x - target.x, y - target.y, z - target.z);
+        maxRight = Math.max(maxRight, Math.abs(corner.dot(right)));
+        maxUp = Math.max(maxUp, Math.abs(corner.dot(camUp)));
+        maxForward = Math.max(maxForward, corner.dot(dir));
+      }
+    }
+  }
+
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  const tanH = tanV * Math.max(0.25, camera.aspect);
+  const dist = Math.max(maxUp / tanV, maxRight / tanH) * 1.14 + maxForward;
+
+  camera.position.copy(target).addScaledVector(dir, dist);
+  camera.up.copy(worldUp);
+  camera.lookAt(target);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
+  controls.target.copy(target);
+  controls.update();
+}
+
 export function TactileViewport({
   compiledGroupRef,
   compileVersion,
@@ -61,27 +115,22 @@ export function TactileViewport({
   const plateHolderRef = useRef<THREE.Group | null>(null);
   const markerHolderRef = useRef<THREE.Group | null>(null);
   const gridRef = useRef<THREE.GridHelper | null>(null);
+  const presetRef = useRef<"top" | "iso">("iso");
+  const configRef = useRef<PlateConfig>(plateConfig);
+
+  useEffect(() => {
+    configRef.current = plateConfig;
+  }, [plateConfig]);
+
   const [wireframe, setWireframe] = useState(false);
 
-  const setCameraPreset = (preset: "top" | "iso") => {
+  const applyPreset = useCallback((preset: "top" | "iso") => {
+    presetRef.current = preset;
     const camera = cameraRef.current;
     const controls = controlsRef.current;
     if (!camera || !controls) return;
-
-    const cx = plateConfig.plateWidthMm / 2;
-    const cy = plateConfig.plateDepthMm / 2;
-    const dist = Math.max(225, plateConfig.plateWidthMm * 1.45);
-
-    if (preset === "top") {
-      camera.position.set(cx, cy, dist);
-      camera.up.set(0, 1, 0);
-    } else {
-      camera.position.set(cx, cy - dist * 0.65, dist * 0.78);
-      camera.up.set(0, 0, 1);
-    }
-    controls.target.set(cx, cy, plateConfig.plateThicknessMm / 2);
-    controls.update();
-  };
+    fitCameraToPlate(camera, controls, configRef.current, preset);
+  }, []);
 
   // Initialize Three.js scene once on mount.
   useEffect(() => {
@@ -95,7 +144,7 @@ export function TactileViewport({
     scene.background = new THREE.Color(0xf8fafc);
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 1500);
+    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 2000);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -121,13 +170,30 @@ export function TactileViewport({
     markerHolderRef.current = markerHolder;
     scene.add(plateHolder, markerHolder);
 
-    const cx = plateConfig.plateWidthMm / 2;
-    const cy = plateConfig.plateDepthMm / 2;
-    const initDist = Math.max(225, plateConfig.plateWidthMm * 1.45);
-    camera.position.set(cx, cy - initDist * 0.65, initDist * 0.78);
-    camera.up.set(0, 0, 1);
-    controls.target.set(cx, cy, plateConfig.plateThicknessMm / 2);
-    controls.update();
+    fitCameraToPlate(camera, controls, configRef.current, presetRef.current);
+
+    (
+      window as unknown as {
+        __reliefGetPlateNdc?: () => { maxAbsX: number; maxAbsY: number };
+      }
+    ).__reliefGetPlateNdc = () => {
+      const cfg = configRef.current;
+      camera.updateMatrixWorld(true);
+      const pts = [
+        new THREE.Vector3(0, 0, cfg.plateThicknessMm),
+        new THREE.Vector3(cfg.plateWidthMm, 0, cfg.plateThicknessMm),
+        new THREE.Vector3(cfg.plateWidthMm, cfg.plateDepthMm, cfg.plateThicknessMm),
+        new THREE.Vector3(0, cfg.plateDepthMm, cfg.plateThicknessMm),
+      ];
+      let maxAbsX = 0;
+      let maxAbsY = 0;
+      for (const p of pts) {
+        p.project(camera);
+        maxAbsX = Math.max(maxAbsX, Math.abs(p.x));
+        maxAbsY = Math.max(maxAbsY, Math.abs(p.y));
+      }
+      return { maxAbsX, maxAbsY };
+    };
 
     let frameId = 0;
     const animate = () => {
@@ -144,12 +210,14 @@ export function TactileViewport({
       camera.aspect = nextW / nextH;
       camera.updateProjectionMatrix();
       renderer.setSize(nextW, nextH);
+      fitCameraToPlate(camera, controls, configRef.current, presetRef.current);
     });
     resizeObserver.observe(container);
 
     return () => {
       cancelAnimationFrame(frameId);
       resizeObserver.disconnect();
+      delete (window as unknown as { __reliefGetPlateNdc?: unknown }).__reliefGetPlateNdc;
       disposeObjectTree(plateHolder);
       disposeObjectTree(markerHolder);
       if (gridRef.current) {
@@ -169,8 +237,15 @@ export function TactileViewport({
       markerHolderRef.current = null;
       gridRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Refit camera whenever plate dimensions change (e.g. after Auto-Space).
+  useEffect(() => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+    fitCameraToPlate(camera, controls, plateConfig, presetRef.current);
+  }, [plateConfig]);
 
   // Update engineering grid and compiled plate meshes when compiledGroup or dimensions change.
   useEffect(() => {
@@ -260,20 +335,19 @@ export function TactileViewport({
   // Keyboard 'R' camera reset.
   useEffect(() => {
     if (resetSignal === 0) return;
-    setCameraPreset("iso");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetSignal]);
+    applyPreset("iso");
+  }, [resetSignal, applyPreset]);
 
   return (
     <section
       aria-label="3D tactile plate viewport"
-      className="relative flex h-full min-h-[420px] flex-1 flex-col overflow-hidden bg-slate-50"
+      className="relative flex h-[380px] flex-col overflow-hidden bg-slate-50 lg:h-full lg:flex-1"
     >
       {/* Floating Camera Controls */}
       <div className="absolute top-3 right-3 z-10 flex items-center gap-1 border border-border bg-card/95 p-1">
         <button
           type="button"
-          onClick={() => setCameraPreset("top")}
+          onClick={() => applyPreset("top")}
           className="inline-flex items-center gap-1 border border-transparent px-2 py-1 text-xs font-medium text-slate-900 hover:border-border hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-slate-950"
         >
           <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
@@ -281,7 +355,7 @@ export function TactileViewport({
         </button>
         <button
           type="button"
-          onClick={() => setCameraPreset("iso")}
+          onClick={() => applyPreset("iso")}
           className="inline-flex items-center gap-1 border border-transparent px-2 py-1 text-xs font-medium text-slate-900 hover:border-border hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-slate-950"
         >
           <Box className="h-3.5 w-3.5" aria-hidden="true" />
@@ -302,7 +376,7 @@ export function TactileViewport({
         </button>
         <button
           type="button"
-          onClick={() => setCameraPreset("iso")}
+          onClick={() => applyPreset("iso")}
           aria-label="Reset camera (R)"
           className="inline-flex items-center gap-1 border border-transparent px-2 py-1 text-xs font-medium text-slate-900 hover:border-border hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-slate-950"
         >
@@ -312,31 +386,38 @@ export function TactileViewport({
       </div>
 
       {/* HUD: Physical Plate Dimensions & Latency */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 border border-border bg-card/95 px-2.5 py-1.5 font-mono text-[11px] text-slate-950">
+      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-2 border border-border bg-card/95 px-2.5 py-1.5 font-mono text-[11px] text-slate-950">
         <span>
-          {plateConfig.plateWidthMm} × {plateConfig.plateDepthMm} ×{" "}
-          {plateConfig.plateThicknessMm} mm
+          {plateConfig.plateWidthMm.toLocaleString("en-US")} ×{" "}
+          {plateConfig.plateDepthMm.toLocaleString("en-US")} ×{" "}
+          {plateConfig.plateThicknessMm.toLocaleString("en-US")} mm
         </span>
         {report && (
           <>
-            <span className="text-slate-400">|</span>
+            <span aria-hidden="true" className="text-slate-400">
+              |
+            </span>
             <span>{report.compileTimeMs.toFixed(1)} ms</span>
-            <span className="text-slate-400">|</span>
-            <span>{report.mesh.triangleCount.toLocaleString()} tris</span>
+            <span aria-hidden="true" className="text-slate-400">
+              |
+            </span>
+            <span>{report.mesh.triangleCount.toLocaleString("en-US")} tris</span>
           </>
         )}
         {issues.length > 0 && (
           <>
-            <span className="text-slate-400">|</span>
-            <span className="font-semibold text-[#B91C1C]">
-              {issues.length} conflict{issues.length === 1 ? "" : "s"}
+            <span aria-hidden="true" className="text-slate-400">
+              |
+            </span>
+            <span className="font-semibold text-[#991B1B]">
+              {issues.length.toLocaleString("en-US")} conflict{issues.length === 1 ? "" : "s"}
             </span>
           </>
         )}
       </div>
 
       {unsupportedReason && (
-        <div className="pointer-events-none absolute top-3 left-3 z-10 max-w-sm border border-[#EF4444] bg-[#FEE2E2] px-3 py-2 text-xs text-[#7F1D1D]">
+        <div className="pointer-events-none absolute top-3 left-3 z-10 max-w-sm border border-[#991B1B] bg-[#FEE2E2] px-3 py-2 text-xs text-[#991B1B]">
           {unsupportedReason}
         </div>
       )}
