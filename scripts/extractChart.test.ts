@@ -43,16 +43,21 @@ test("rejects GIF uploads even with a PNG MIME type", async () => {
   const gif = new File(["GIF89a"], "chart.gif", { type: "image/gif" });
   const spoofed = new File([gif], "chart.png", { type: "image/png" });
 
-  assert.match(await validateChartImage(gif) ?? "", /PNG, JPEG, and WebP/);
-  assert.match(await validateChartImage(spoofed) ?? "", /declared image format/);
+  const gifError = await validateChartImage(gif);
+  assert.equal(gifError?.status, 400);
+  assert.match(gifError.error, /PNG, JPEG, and WebP/);
+  assert.match((await validateChartImage(spoofed))?.error ?? "", /declared image format/);
 });
 
-test("rejects uploads over 5 MiB and accepts exactly 5 MiB", async () => {
-  const bytes = new Uint8Array(5 * 1024 * 1024);
+test("rejects uploads over 4 MiB with 413 and accepts exactly 4 MiB", async () => {
+  const bytes = new Uint8Array(4 * 1024 * 1024);
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const limit = new File([bytes], "chart.png", { type: "image/png" });
   const oversize = new File([limit, "x"], "chart.png", { type: "image/png" });
 
-  assert.match(await validateChartImage(oversize) ?? "", /5 MB/);
+  assert.deepEqual(await validateChartImage(oversize), {
+    status: 413,
+    error: "The image must be at most 4 MB (4,194,304 bytes).",
+  });
   assert.equal(await validateChartImage(limit), null);
 });

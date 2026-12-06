@@ -17,7 +17,7 @@ export async function POST(request: Request) {
 
   const imageError = await validateChartImage(image);
   if (imageError) {
-    return Response.json({ error: imageError }, { status: 400 });
+    return Response.json({ error: imageError.error }, { status: imageError.status });
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
