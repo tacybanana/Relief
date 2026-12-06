@@ -92,6 +92,66 @@ test("12A omits the grade 1 indicator before a capital", () => {
   ]);
 });
 
+test("NASA uses one capitals word indicator", () => {
+  assert.deepEqual(textToBraille("NASA").cells, [
+    [6, 6],
+    [1, 3, 4, 5],
+    [1],
+    [2, 3, 4],
+    [1],
+  ]);
+});
+
+test("CO2 uses capitals word for CO then numeric for 2", () => {
+  assert.deepEqual(textToBraille("CO2").cells, [
+    [6, 6],
+    [1, 4],
+    [1, 3, 5],
+    [3, 4, 5, 6],
+    [1, 2],
+  ]);
+});
+
+test("-5 uses the UEB minus sign, not a hyphen", () => {
+  assert.deepEqual(textToBraille("-5").cells, [
+    [5],
+    [3, 6],
+    [3, 4, 5, 6],
+    [1, 5],
+  ]);
+});
+
+test("5 - 3 spaced numbers use the UEB minus sign", () => {
+  assert.deepEqual(textToBraille("5 - 3").cells, [
+    [3, 4, 5, 6],
+    [1, 5],
+    [],
+    [5],
+    [3, 6],
+    [],
+    [3, 4, 5, 6],
+    [1, 4],
+  ]);
+});
+
+test("4.b keeps grade 1 mode through the period", () => {
+  assert.deepEqual(textToBraille("4.b").cells, [
+    [3, 4, 5, 6],
+    [1, 4, 5],
+    [2, 5, 6],
+    [5, 6],
+    [1, 2],
+  ]);
+});
+
+test("leading .5 puts the numeric indicator before the decimal point", () => {
+  assert.deepEqual(textToBraille(".5").cells, [
+    [3, 4, 5, 6],
+    [2, 5, 6],
+    [1, 5],
+  ]);
+});
+
 test("unsupported character is reported, not thrown", () => {
   assert.deepEqual(textToBraille("€"), { cells: [], unsupported: ["€"] });
 });

@@ -8,9 +8,12 @@
  * Code references (The Rules of Unified English Braille, 2nd ed. 2013,
  * International Council on English Braille, iceb.org):
  * - Letters: standard 6-dot English Braille alphabet.
- * - Capital indicator (dot 6): section 8.
- * - Numeric indicator (3-4-5-6) and a-j digits: section 6.
- * - Grade 1 symbol indicator (5-6) before a-j after a number: section 6.
+ * - Capital indicator (dot 6): 8.3.1. Capitals word indicator (6,6) for two or
+ *   more successive capitals: 8.4.1-8.4.2.
+ * - Numeric indicator (3-4-5-6) and a-j digits: section 6. Numeric indicator
+ *   before a leading decimal point: 6.4.1. Comma/period continue numeric mode:
+ *   6.2.1, 6.3.1. Grade 1 indicator after a digit/period/comma: 6.5.2.
+ * - Minus sign (dot 5 then 3-6): 3.17, 11.2. Hyphen (3-6): 7.2.
  * - Punctuation: section 7 (period/decimal 2-5-6, comma 2, hyphen 3-6,
  *   colon 2-5, question mark 2-3-6).
  * - Percent 4-6 + 3-5-6, slash 4-5-6 + 3-4, parentheses 5 + 1-2-6 / 5 + 3-4-5.
@@ -19,8 +22,11 @@
 export type BrailleCell = readonly number[];
 
 const CAPITAL: BrailleCell = [6];
+const CAPITAL_WORD: BrailleCell = [6, 6];
 const NUMERIC: BrailleCell = [3, 4, 5, 6];
 const GRADE_1: BrailleCell = [5, 6];
+const MINUS_PREFIX: BrailleCell = [5];
+const MINUS_ROOT: BrailleCell = [3, 6];
 
 const LETTERS: Record<string, BrailleCell> = {
   a: [1],
@@ -79,6 +85,23 @@ function digitToLetter(d: string): string {
   return d === "0" ? "j" : String.fromCharCode(96 + Number(d));
 }
 
+/** A hyphen surrounded by spaces with a digit on each side reads as a minus. */
+function isSpacedMinus(text: string, index: number): boolean {
+  if (text.charAt(index - 1) !== " " || text.charAt(index + 1) !== " ") {
+    return false;
+  }
+  let left = index - 1;
+  while (left >= 0 && text.charAt(left) === " ") left--;
+  let right = index + 1;
+  while (right < text.length && text.charAt(right) === " ") right++;
+  return (
+    left >= 0 &&
+    right < text.length &&
+    isDigit(text.charAt(left)) &&
+    isDigit(text.charAt(right))
+  );
+}
+
 export function textToBraille(text: string): {
   cells: BrailleCell[];
   unsupported: string[];
@@ -86,21 +109,31 @@ export function textToBraille(text: string): {
   const cells: BrailleCell[] = [];
   const unsupported: string[] = [];
   let inNumber = false;
+  let afterNumber = false;
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
 
-    // Decimal point stays inside a numeric run; a standalone period does not.
-    if (ch === "." && inNumber && isDigit(text[i + 1])) {
-      cells.push(DECIMAL);
-      continue;
-    }
-
-    // A comma between digits also continues numeric mode, so no second numeric
-    // indicator is emitted for e.g. 1,000 (UEB Rulebook 6.2.1, 6.3.1).
-    if (ch === "," && inNumber && isDigit(text[i + 1])) {
-      cells.push(COMMA);
-      continue;
+    // A period keeps numeric mode (6.2.1). A leading ".5" takes the numeric
+    // indicator before the decimal point (6.4.1; e.g. .7 -> ⠼⠲⠛).
+    if (ch === ".") {
+      if (inNumber || isDigit(text.charAt(i + 1))) {
+        if (!inNumber) {
+          cells.push(NUMERIC);
+          inNumber = true;
+        }
+        cells.push(DECIMAL);
+        afterNumber = true;
+        continue;
+      }
+    } else if (ch === ",") {
+      // A comma continues numeric mode, so 1,000 needs no second indicator
+      // (6.2.1, 6.3.1).
+      if (inNumber) {
+        cells.push(COMMA);
+        afterNumber = true;
+        continue;
+      }
     }
 
     if (isDigit(ch)) {
@@ -109,27 +142,74 @@ export function textToBraille(text: string): {
         inNumber = true;
       }
       cells.push(LETTERS[digitToLetter(ch)]);
+      afterNumber = true;
       continue;
     }
 
     if (isLetter(ch)) {
-      const lower = ch.toLowerCase();
-      // Grade 1 indicator only precedes a lowercase a-j after a digit, period
-      // or comma. An uppercase letter's capital indicator (dot 6) already ends
-      // numeric mode, so no grade 1 indicator is used (UEB Rulebook 6.5.2;
-      // e.g. 3B -> ⠼⠉⠠⠃).
-      if (inNumber && ch === lower && "abcdefghij".includes(lower)) {
+      const isUpper = ch >= "A" && ch <= "Z";
+
+      if (isUpper) {
+        let runEnd = i;
+        while (
+          runEnd < text.length &&
+          text.charAt(runEnd) >= "A" &&
+          text.charAt(runEnd) <= "Z"
+        ) {
+          runEnd++;
+        }
+        const runLength = runEnd - i;
+        const next = text.charAt(runEnd);
+        const followedByLowercase = next >= "a" && next <= "z";
+
+        // Two or more successive capitals forming a word use the capitals word
+        // indicator (6,6) once (8.4.1). A nonalphabetic symbol such as a digit
+        // terminates it without a terminator (8.4.2), so CO2 -> ⠠⠠⠉⠕⠼⠃.
+        if (runLength >= 2 && !followedByLowercase) {
+          cells.push(CAPITAL_WORD);
+          for (let k = i; k < runEnd; k++) {
+            cells.push(LETTERS[text.charAt(k).toLowerCase()]);
+          }
+          i = runEnd - 1;
+          inNumber = false;
+          afterNumber = false;
+          continue;
+        }
+
+        // A single capital keeps dot 6 (8.3.1).
+        cells.push(CAPITAL);
+        cells.push(LETTERS[ch.toLowerCase()]);
+        inNumber = false;
+        afterNumber = false;
+        continue;
+      }
+
+      // Grade 1 indicator before a lowercase a-j that follows a digit, period
+      // or comma while grade 1 mode is in effect (6.5.2).
+      if (afterNumber && "abcdefghij".includes(ch)) {
         cells.push(GRADE_1);
       }
       inNumber = false;
-      if (ch !== lower) {
-        cells.push(CAPITAL);
-      }
-      cells.push(LETTERS[lower]);
+      afterNumber = false;
+      cells.push(LETTERS[ch]);
       continue;
     }
 
+    if (ch === "-") {
+      // Minus sign is dot 5 then 3-6, distinct from the hyphen (3.17, 11.2).
+      // It is used as a sign before a digit or between spaced numbers.
+      if (isDigit(text.charAt(i + 1)) || isSpacedMinus(text, i)) {
+        cells.push(MINUS_PREFIX);
+        cells.push(MINUS_ROOT);
+        inNumber = false;
+        afterNumber = false;
+        continue;
+      }
+      // Otherwise it is a hyphen; fall through to the punctuation table.
+    }
+
     inNumber = false;
+    afterNumber = false;
 
     const sequence = SYMBOLS[ch];
     if (!sequence) {
