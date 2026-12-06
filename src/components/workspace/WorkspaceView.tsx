@@ -1,0 +1,282 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type * as THREE from "three";
+import { TopNav, type NavTab } from "@/components/layout/TopNav";
+import { InputPanel } from "@/components/workspace/InputPanel";
+import { InspectorPanel } from "@/components/workspace/InspectorPanel";
+import { TactileViewport, type CameraFocusTarget } from "@/components/workspace/TactileViewport";
+import { WORKSPACE_SAMPLES, type SampleFixture } from "@/data/samples";
+import { autoSpace, type AutoSpaceResult } from "@/lib/compiler/autoSpacer";
+import { compileChart } from "@/lib/compiler/chartGeometry";
+import { DEFAULT_PLATE_CONFIG } from "@/lib/compiler/plateConfig";
+import { downloadStl, exportGroupToStl } from "@/lib/compiler/stlExporter";
+import { validateChart } from "@/lib/validator/clarityValidator";
+import type { ChartSemanticData, PlateConfig, ValidationReport } from "@/types/tactile";
+
+const HIGH_CONTRAST_KEY = "relief-high-contrast";
+const HIGH_CONTRAST_EVENT = "relief-high-contrast-change";
+
+function subscribeHighContrast(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener(HIGH_CONTRAST_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(HIGH_CONTRAST_EVENT, callback);
+  };
+}
+
+function getHighContrastSnapshot(): boolean {
+  try {
+    return window.localStorage.getItem(HIGH_CONTRAST_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function WorkspaceView() {
+  const [activeTab, setActiveTab] = useState<NavTab>("workspace");
+  const highContrast = useSyncExternalStore(
+    subscribeHighContrast,
+    getHighContrastSnapshot,
+    () => false,
+  );
+
+  const [activeSampleId, setActiveSampleId] = useState<string | null>(WORKSPACE_SAMPLES[0].id);
+  const [chartData, setChartData] = useState<ChartSemanticData>(WORKSPACE_SAMPLES[0].data);
+  const [plateConfig, setPlateConfig] = useState<PlateConfig>(DEFAULT_PLATE_CONFIG);
+  const [extractionTimeMs, setExtractionTimeMs] = useState<number | null>(null);
+
+  const compiledGroupRef = useRef<THREE.Group | null>(null);
+  const [compileVersion, setCompileVersion] = useState(0);
+  const [report, setReport] = useState<ValidationReport | null>(null);
+  const [unsupportedChars, setUnsupportedChars] = useState<string[]>([]);
+  const [autoSpaceResult, setAutoSpaceResult] = useState<AutoSpaceResult | null>(null);
+
+  const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
+  const [resetSignal, setResetSignal] = useState(0);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+
+  // Sync High-Contrast attribute on <html> when preference changes.
+  useEffect(() => {
+    document.documentElement.dataset.highContrast = highContrast ? "true" : "false";
+  }, [highContrast]);
+
+  const toggleHighContrast = useCallback(() => {
+    const next = !getHighContrastSnapshot();
+    try {
+      window.localStorage.setItem(HIGH_CONTRAST_KEY, String(next));
+    } catch {
+      // Ignore storage errors.
+    }
+    window.dispatchEvent(new Event(HIGH_CONTRAST_EVENT));
+  }, []);
+
+  // Debounced deterministic compile + validate off the React render path.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const compiled = compileChart(chartData, plateConfig);
+      const nextReport = validateChart(compiled, plateConfig);
+      compiledGroupRef.current = compiled.group;
+      setReport(nextReport);
+      setUnsupportedChars(compiled.unsupportedChars);
+      setCompileVersion((v) => v + 1);
+    }, 150);
+
+    return () => window.clearTimeout(timer);
+  }, [chartData, plateConfig]);
+
+  const stopAudio = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setAudioPlaying(false);
+  }, []);
+
+  const toggleAudio = useCallback(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (audioPlaying) {
+      stopAudio();
+      return;
+    }
+    const text = chartData.audioScript.trim();
+    if (!text) return;
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.onend = () => setAudioPlaying(false);
+    utterance.onerror = () => setAudioPlaying(false);
+    setAudioPlaying(true);
+    window.speechSynthesis.speak(utterance);
+  }, [audioPlaying, chartData.audioScript, stopAudio]);
+
+  useEffect(() => () => stopAudio(), [stopAudio]);
+
+  const handleSelectSample = useCallback(
+    (sample: SampleFixture) => {
+      stopAudio();
+      setActiveSampleId(sample.id);
+      setChartData(sample.data);
+      setPlateConfig(DEFAULT_PLATE_CONFIG);
+      setExtractionTimeMs(null);
+      setAutoSpaceResult(null);
+    },
+    [stopAudio],
+  );
+
+  const handleChartExtracted = useCallback(
+    (data: ChartSemanticData, ms: number) => {
+      stopAudio();
+      setActiveSampleId(null);
+      setChartData(data);
+      setPlateConfig(DEFAULT_PLATE_CONFIG);
+      setExtractionTimeMs(ms);
+      setAutoSpaceResult(null);
+    },
+    [stopAudio],
+  );
+
+  const handleChangeChartData = useCallback((next: ChartSemanticData) => {
+    setActiveSampleId(null);
+    setChartData(next);
+    setAutoSpaceResult(null);
+  }, []);
+
+  const handleAutoSpace = useCallback(() => {
+    const res = autoSpace(chartData, plateConfig);
+    compiledGroupRef.current = res.compileResult.group;
+    setChartData(res.data);
+    setPlateConfig(res.config);
+    setReport(res.report);
+    setUnsupportedChars(res.compileResult.unsupportedChars);
+    setAutoSpaceResult(res);
+    setCompileVersion((v) => v + 1);
+  }, [chartData, plateConfig]);
+
+  const handleDownloadStl = useCallback(() => {
+    if (chartData.chartType === "unsupported" || report?.status !== "PASS") return;
+    const group =
+      compiledGroupRef.current ?? compileChart(chartData, plateConfig).group;
+    const buffer = exportGroupToStl(group);
+    const slug =
+      chartData.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "plate";
+    downloadStl(buffer, `relief-${slug}.stl`);
+  }, [chartData, plateConfig, report?.status]);
+
+  const handleFocusIssue = useCallback(
+    (positionMm: { xMm: number; yMm: number; zMm: number }) => {
+      setFocusTarget((prev) => ({
+        ...positionMm,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    },
+    [],
+  );
+
+  // Global keyboard shortcuts: 1-4 samples, R reset camera, Space audio toggle.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (event.key >= "1" && event.key <= "4") {
+        const sample = WORKSPACE_SAMPLES[Number(event.key) - 1];
+        if (sample) {
+          event.preventDefault();
+          handleSelectSample(sample);
+        }
+        return;
+      }
+
+      if (event.key === "r" || event.key === "R") {
+        event.preventDefault();
+        setResetSignal((s) => s + 1);
+        return;
+      }
+
+      if (event.code === "Space") {
+        if (tag === "BUTTON" || tag === "A") return;
+        event.preventDefault();
+        toggleAudio();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleSelectSample, toggleAudio]);
+
+  return (
+    <div className="flex min-h-screen flex-col bg-background text-foreground lg:h-screen lg:overflow-hidden">
+      <TopNav
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        highContrast={highContrast}
+        onToggleHighContrast={toggleHighContrast}
+      />
+
+      {activeTab === "workspace" ? (
+        <main className="grid flex-1 grid-cols-1 lg:grid-cols-[26%_48%_26%] lg:overflow-hidden">
+          <InputPanel
+            chartData={chartData}
+            activeSampleId={activeSampleId}
+            extractionTimeMs={extractionTimeMs}
+            onSelectSample={handleSelectSample}
+            onChartExtracted={handleChartExtracted}
+            onChangeChartData={handleChangeChartData}
+          />
+          <TactileViewport
+            compiledGroupRef={compiledGroupRef}
+            compileVersion={compileVersion}
+            plateConfig={plateConfig}
+            issues={report?.clarityIssues ?? []}
+            report={report}
+            focusTarget={focusTarget}
+            resetSignal={resetSignal}
+            unsupportedReason={
+              chartData.chartType === "unsupported"
+                ? chartData.unsupportedReason ?? "Unsupported diagram type."
+                : undefined
+            }
+          />
+          <InspectorPanel
+            chartData={chartData}
+            report={report}
+            unsupportedChars={unsupportedChars}
+            autoSpaceResult={autoSpaceResult}
+            audioPlaying={audioPlaying}
+            onToggleAudio={toggleAudio}
+            onAutoSpace={handleAutoSpace}
+            onDownloadStl={handleDownloadStl}
+            onFocusIssue={handleFocusIssue}
+          />
+        </main>
+      ) : activeTab === "benchmark" ? (
+        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-6">
+          <h1 className="text-base font-semibold text-slate-950">Benchmark (8 Test Cases)</h1>
+          <div className="border border-border bg-card p-4 text-sm text-slate-800">
+            Interactive 8-case STEM chart benchmark suite will populate in Phase 4.
+          </div>
+        </main>
+      ) : (
+        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-6">
+          <h1 className="text-base font-semibold text-slate-950">Architecture</h1>
+          <div className="border border-border bg-card p-4 text-sm text-slate-800">
+            Vision LLM extraction boundary, deterministic BANA Braille/3D compiler, and honest
+            limitations documentation will populate in Phase 4.
+          </div>
+        </main>
+      )}
+    </div>
+  );
+}

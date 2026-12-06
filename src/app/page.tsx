@@ -1,7 +1,5 @@
-export default function WorkspaceView() {
-  return (
-    <main className="p-6">
-      <h1 className="text-2xl font-semibold">Relief</h1>
-    </main>
-  );
+import { WorkspaceView } from "@/components/workspace/WorkspaceView";
+
+export default function HomePage() {
+  return <WorkspaceView />;
 }
