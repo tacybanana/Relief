@@ -50,6 +50,7 @@ export function WorkspaceView() {
   const [dataRevision, setDataRevision] = useState(0);
   const [plateConfig, setPlateConfig] = useState<PlateConfig>(DEFAULT_PLATE_CONFIG);
   const [extractionTimeMs, setExtractionTimeMs] = useState<number | null>(null);
+  const [extractionProvider, setExtractionProvider] = useState<"primary" | "fallback" | null>(null);
 
   const compiledGroupRef = useRef<THREE.Group | null>(null);
   const [compileVersion, setCompileVersion] = useState(0);
@@ -125,6 +126,7 @@ export function WorkspaceView() {
       setDataRevision((r) => r + 1);
       setPlateConfig(DEFAULT_PLATE_CONFIG);
       setExtractionTimeMs(null);
+      setExtractionProvider(null);
       setAutoSpaceResult(null);
       setPlateResetNotice(null);
     },
@@ -132,13 +134,14 @@ export function WorkspaceView() {
   );
 
   const handleChartExtracted = useCallback(
-    (data: ChartSemanticData, ms: number) => {
+    (data: ChartSemanticData, ms: number, provider?: "primary" | "fallback") => {
       stopAudio();
       setActiveSampleId(null);
       setChartData(data);
       setDataRevision((r) => r + 1);
       setPlateConfig(DEFAULT_PLATE_CONFIG);
       setExtractionTimeMs(ms);
+      setExtractionProvider(provider ?? null);
       setAutoSpaceResult(null);
       setPlateResetNotice(null);
     },
@@ -293,6 +296,7 @@ export function WorkspaceView() {
             dataRevision={dataRevision}
             activeSampleId={activeSampleId}
             extractionTimeMs={extractionTimeMs}
+            extractionProvider={extractionProvider}
             onSelectSample={handleSelectSample}
             onChartExtracted={handleChartExtracted}
             onChangeChartData={handleChangeChartData}

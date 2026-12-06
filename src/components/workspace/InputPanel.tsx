@@ -18,8 +18,13 @@ interface InputPanelProps {
   dataRevision: number;
   activeSampleId: string | null;
   extractionTimeMs: number | null;
+  extractionProvider: "primary" | "fallback" | null;
   onSelectSample: (sample: SampleFixture) => void;
-  onChartExtracted: (data: ChartSemanticData, extractionTimeMs: number) => void;
+  onChartExtracted: (
+    data: ChartSemanticData,
+    extractionTimeMs: number,
+    provider?: "primary" | "fallback",
+  ) => void;
   onChangeChartData: (next: ChartSemanticData) => void;
 }
 
@@ -35,6 +40,7 @@ export function InputPanel({
   dataRevision,
   activeSampleId,
   extractionTimeMs,
+  extractionProvider,
   onSelectSample,
   onChartExtracted,
   onChangeChartData,
@@ -74,6 +80,7 @@ export function InputPanel({
       const payload = (await response.json()) as {
         data?: ChartSemanticData;
         extractionTimeMs?: number;
+        provider?: "primary" | "fallback";
         error?: string;
       };
 
@@ -82,7 +89,7 @@ export function InputPanel({
         return;
       }
 
-      onChartExtracted(payload.data, payload.extractionTimeMs ?? 0);
+      onChartExtracted(payload.data, payload.extractionTimeMs ?? 0, payload.provider);
     } catch {
       setUploadError("Network error while contacting /api/extract-chart.");
     } finally {
@@ -185,7 +192,9 @@ export function InputPanel({
           </h2>
           {extractionTimeMs !== null && (
             <span className="font-mono text-[11px] text-slate-800">
-              {extractionTimeMs.toLocaleString("en-US")} ms
+              {extractionProvider
+                ? `Extracted via ${extractionProvider} model in ${extractionTimeMs.toLocaleString("en-US")} ms`
+                : `${extractionTimeMs.toLocaleString("en-US")} ms`}
             </span>
           )}
         </div>
