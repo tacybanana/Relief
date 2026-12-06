@@ -45,16 +45,22 @@ export interface PlateLayoutOptions {
   titleLineCount?: number;
   hasXAxisLabel?: boolean;
   hasYAxisLabel?: boolean;
+  yTickLabelMaxWidthMm?: number;
 }
 
 /**
  * Computes the usable 2D chart plotting region inside the tactile plate,
- * reserving bottom/left space for tick marks + category + xAxis Braille labels
+ * reserving bottom/left space for tick marks + category/tick + xAxis Braille labels
  * and top space for Braille title + yAxis label + top-right orientation chamfer.
  */
 export function getPlotBounds(
   config: PlateConfig = DEFAULT_PLATE_CONFIG,
-  options?: { titleLineCount?: number; hasXAxisLabel?: boolean; hasYAxisLabel?: boolean },
+  options?: {
+    titleLineCount?: number;
+    hasXAxisLabel?: boolean;
+    hasYAxisLabel?: boolean;
+    yTickLabelMaxWidthMm?: number;
+  },
 ): PlotBoundsMm {
   const halfTick = config.tickLengthMm / 2;
   const dotRadius = config.brailleDotBaseDiameterMm / 2;
@@ -63,11 +69,15 @@ export function getPlotBounds(
   const effectiveTitleLines = Math.max(1, options?.titleLineCount ?? 1);
   const hasXAxisLabel = options?.hasXAxisLabel ?? false;
   const hasYAxisLabel = options?.hasYAxisLabel ?? false;
+  const yTickLabelMaxWidthMm = options?.yTickLabelMaxWidthMm ?? 0;
 
   const categoryBand = halfTick + config.minBrailleClearanceMm + fullBrailleHeight;
   const xLabelBand = hasXAxisLabel ? config.minBrailleClearanceMm + fullBrailleHeight : 0;
 
-  const originXMm = config.marginMm + halfTick + config.minBrailleClearanceMm + 8;
+  const originXMm = Math.max(
+    config.marginMm + halfTick + config.minBrailleClearanceMm + 8,
+    config.marginMm + yTickLabelMaxWidthMm + config.minBrailleClearanceMm + halfTick,
+  );
   const originYMm = config.marginMm + categoryBand + xLabelBand + 2;
   const maxXMm = config.plateWidthMm - config.marginMm - config.cornerNotchMm;
 
@@ -193,6 +203,7 @@ export function buildPlate(
     titleLineCount: options?.titleLineCount ?? 1,
     hasXAxisLabel: options?.hasXAxisLabel,
     hasYAxisLabel: options?.hasYAxisLabel,
+    yTickLabelMaxWidthMm: options?.yTickLabelMaxWidthMm,
   });
   const halfAxis = config.axisWidthMm / 2;
   const structuralElements: StructuralElementBounds[] = [];

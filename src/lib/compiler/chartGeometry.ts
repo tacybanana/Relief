@@ -184,6 +184,58 @@ function measureBrailleSpanMm(cellCount: number, config: PlateConfig): number {
   );
 }
 
+/**
+ * Formats tick numbers compactly without trailing zeros or floating-point noise.
+ */
+export function formatTickValue(value: number): string {
+  if (Math.abs(value) < 1e-12) return "0";
+  return String(Number(value.toPrecision(6)));
+}
+
+/**
+ * Computes deterministic nice tick values using 1/2/5 * 10^n steps (3-6 ticks,
+ * preferring 3-5 ticks; e.g. 0..9.8 -> [0, 2, 4, 6, 8, 10]).
+ */
+export function computeNiceTicks(minVal: number, maxVal: number): number[] {
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return [0, 1];
+  if (Math.abs(maxVal - minVal) < 1e-12) {
+    const step = minVal === 0 ? 1 : Math.pow(10, Math.floor(Math.log10(Math.abs(minVal))));
+    return [minVal - step, minVal, minVal + step];
+  }
+
+  const lo = Math.min(minVal, maxVal);
+  const hi = Math.max(minVal, maxVal);
+  const span = hi - lo;
+  const baseExp = Math.floor(Math.log10(span / 4));
+  const multipliers = [1, 2, 5];
+
+  let fallback: number[] | null = null;
+  for (let exp = baseExp - 1; exp <= baseExp + 3; exp++) {
+    const mag = Math.pow(10, exp);
+    for (const m of multipliers) {
+      const step = m * mag;
+      const start = Math.floor(lo / step + 1e-9) * step;
+      const end = Math.ceil(hi / step - 1e-9) * step;
+      const count = Math.round((end - start) / step) + 1;
+      if (count >= 3 && count <= 6) {
+        const ticks: number[] = [];
+        for (let i = 0; i < count; i++) {
+          const val = start + i * step;
+          ticks.push(Math.abs(val) < 1e-12 ? 0 : Number(val.toPrecision(10)));
+        }
+        if (count <= 5 || (lo === 0 && m === 2 && count === 6)) {
+          return ticks;
+        }
+        if (!fallback) fallback = ticks;
+      }
+    }
+  }
+
+  if (fallback) return fallback;
+  const step = span / 3;
+  return [0, 1, 2, 3].map((i) => Number((lo + i * step).toPrecision(6)));
+}
+
 function wrapTitleLines(
   title: string,
   maxWidthMm: number,
@@ -287,29 +339,6 @@ function collectUnsupportedChars(data: ChartSemanticData): string[] {
   return collected;
 }
 
-function scalePointsNumeric(
-  points: ChartSemanticData["dataPoints"],
-  startX: number,
-  endX: number,
-  startY: number,
-  endY: number,
-): Array<{ xMm: number; yMm: number }> {
-  if (points.length === 0) return [];
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
-  const xSpan = maxX - minX;
-  const ySpan = maxY - minY;
-
-  return points.map((p) => ({
-    xMm: xSpan > 0 ? startX + ((p.x - minX) / xSpan) * (endX - startX) : (startX + endX) / 2,
-    yMm: ySpan > 0 ? startY + ((p.y - minY) / ySpan) * (endY - startY) : (startY + endY) / 2,
-  }));
-}
-
 /**
  * Deterministically compiles `ChartSemanticData` (`bar`, `line`, `scatter`,
  * or `unsupported`) into a 3D Three.js `Group` in millimetres, a 2D element
@@ -369,10 +398,29 @@ export function compileChart(
   const emittedTitleLines = wrapped.lines.slice(0, maxTitleLinesAllowed);
   const titleTruncated = wrapped.overflowed || wrapped.lines.length > emittedTitleLines.length;
 
+  // Compute nice Y-axis tick values first so we can reserve exact left margin width.
+  const positiveBarMax =
+    data.chartType === "bar"
+      ? Math.max(...points.map((p) => p.y).filter((y) => y > 0), 0)
+      : 0;
+  const yTickValues =
+    data.chartType === "bar"
+      ? computeNiceTicks(0, positiveBarMax > 0 ? positiveBarMax : 1)
+      : computeNiceTicks(
+          points.length > 0 ? Math.min(...points.map((p) => p.y)) : 0,
+          points.length > 0 ? Math.max(...points.map((p) => p.y)) : 1,
+        );
+  const yTickStrings = yTickValues.map(formatTickValue);
+  const yTickLabelMaxWidthMm = yTickStrings.reduce(
+    (maxW, s) => Math.max(maxW, measureBrailleSpanMm(textToBraille(s).cells.length, config)),
+    0,
+  );
+
   const preliminaryBounds = getPlotBounds(config, {
     titleLineCount: Math.max(1, emittedTitleLines.length),
     hasXAxisLabel,
     hasYAxisLabel,
+    yTickLabelMaxWidthMm,
   });
 
   if (titleTruncated) {
@@ -414,8 +462,18 @@ export function compileChart(
     config.tickLengthMm / 2 +
     config.minTactileGapMm;
 
+  const yScaleMin = yTickValues[0];
+  const yScaleMax = yTickValues[yTickValues.length - 1];
+  const yTickPositionsFor = (minPlotY: number, maxPlotY: number): number[] => {
+    const span = yScaleMax - yScaleMin;
+    return yTickValues.map((v) =>
+      span > 0 ? minPlotY + ((v - yScaleMin) / span) * (maxPlotY - minPlotY) : (minPlotY + maxPlotY) / 2,
+    );
+  };
+
   let group: THREE.Group;
   let plotBounds: ReturnType<typeof getPlotBounds>;
+  let yTickPositionsMm: number[] = [];
   const labelElements: TactileElementBounds[] = [];
 
   if (data.chartType === "bar") {
@@ -474,18 +532,20 @@ export function compileChart(
       barCentersX.push(baseStartX + i * (barWidthMm + gapMm) + barWidthMm / 2);
     }
 
+    yTickPositionsMm = yTickPositionsFor(preliminaryBounds.originYMm, preliminaryBounds.maxYMm);
     const built = buildPlate(config, {
       xMm: barCentersX,
+      yMm: yTickPositionsMm,
       titleLineCount: Math.max(1, emittedTitleLines.length),
       hasXAxisLabel,
       hasYAxisLabel,
+      yTickLabelMaxWidthMm,
     });
     group = built.group;
     plotBounds = built.plotBounds;
     elements.push(...built.structuralElements);
 
-    const positiveValues = points.map((p) => p.y).filter((y) => y > 0);
-    const maxY = positiveValues.length > 0 ? Math.max(...positiveValues) : 1;
+    const maxY = yScaleMax > 0 ? yScaleMax : 1;
     const maxBarHeight = Math.max(1, plotBounds.heightMm - config.axisWidthMm / 2);
 
     points.forEach((point, index) => {
@@ -586,22 +646,40 @@ export function compileChart(
     const halfWidth = config.tactileLineWidthMm / 2;
     const startX = baseStartX + halfWidth;
     const endX = Math.max(startX + 1, preliminaryBounds.maxXMm - halfWidth);
-    const xTicks = [0.25, 0.5, 0.75, 1.0].map((frac) => startX + frac * (endX - startX));
+
+    const xTickValues = computeNiceTicks(
+      points.length > 0 ? Math.min(...points.map((p) => p.x)) : 0,
+      points.length > 0 ? Math.max(...points.map((p) => p.x)) : 1,
+    );
+    const xScaleMin = xTickValues[0];
+    const xScaleMax = xTickValues[xTickValues.length - 1];
+    const xSpan = xScaleMax - xScaleMin;
+    const xTicks = xTickValues.map((v) =>
+      xSpan > 0 ? startX + ((v - xScaleMin) / xSpan) * (endX - startX) : (startX + endX) / 2,
+    );
+
+    const startY =
+      preliminaryBounds.originYMm + config.axisWidthMm / 2 + config.minTactileGapMm + halfWidth;
+    const endY = Math.max(startY + 1, preliminaryBounds.maxYMm - halfWidth);
+    yTickPositionsMm = yTickPositionsFor(startY, endY);
 
     const built = buildPlate(config, {
       xMm: xTicks,
+      yMm: yTickPositionsMm,
       titleLineCount: Math.max(1, emittedTitleLines.length),
       hasXAxisLabel,
       hasYAxisLabel,
+      yTickLabelMaxWidthMm,
     });
     group = built.group;
     plotBounds = built.plotBounds;
     elements.push(...built.structuralElements);
 
-    const startY =
-      plotBounds.originYMm + config.axisWidthMm / 2 + config.minTactileGapMm + halfWidth;
-    const endY = Math.max(startY + 1, plotBounds.maxYMm - halfWidth);
-    const scaled = scalePointsNumeric(points, startX, endX, startY, endY);
+    const ySpan = yScaleMax - yScaleMin;
+    const scaled = points.map((p) => ({
+      xMm: xSpan > 0 ? startX + ((p.x - xScaleMin) / xSpan) * (endX - startX) : (startX + endX) / 2,
+      yMm: ySpan > 0 ? startY + ((p.y - yScaleMin) / ySpan) * (endY - startY) : (startY + endY) / 2,
+    }));
 
     const jointGeometry = createClosedCylinderGeometry(
       halfWidth,
@@ -655,27 +733,73 @@ export function compileChart(
         },
       });
     }
+
+    // Numeric X-tick Braille labels.
+    xTickValues.forEach((val, idx) => {
+      const labelText = formatTickValue(val);
+      const spanMm = measureBrailleSpanMm(textToBraille(labelText).cells.length, config);
+      const leftEdge = Math.max(
+        config.marginMm,
+        Math.min(config.plateWidthMm - config.marginMm - spanMm, xTicks[idx] - spanMm / 2),
+      );
+      const labelBounds = addBrailleText(
+        group,
+        `braille-x-tick-${idx}`,
+        "braille-label",
+        labelText,
+        {
+          xMm: leftEdge + dotRadius,
+          yMm:
+            plotBounds.originYMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm - dotRadius,
+        },
+        config,
+        dotGeometry,
+        brailleMaterial,
+      );
+      if (labelBounds) {
+        elements.push(labelBounds);
+        labelElements.push(labelBounds);
+      }
+    });
   } else {
     // scatter
     const radius = config.pointDiameterMm / 2;
     const startX = baseStartX + radius;
     const endX = Math.max(startX + 1, preliminaryBounds.maxXMm - radius);
-    const xTicks = [0.25, 0.5, 0.75, 1.0].map((frac) => startX + frac * (endX - startX));
+
+    const xTickValues = computeNiceTicks(
+      points.length > 0 ? Math.min(...points.map((p) => p.x)) : 0,
+      points.length > 0 ? Math.max(...points.map((p) => p.x)) : 1,
+    );
+    const xScaleMin = xTickValues[0];
+    const xScaleMax = xTickValues[xTickValues.length - 1];
+    const xSpan = xScaleMax - xScaleMin;
+    const xTicks = xTickValues.map((v) =>
+      xSpan > 0 ? startX + ((v - xScaleMin) / xSpan) * (endX - startX) : (startX + endX) / 2,
+    );
+
+    const startY =
+      preliminaryBounds.originYMm + config.axisWidthMm / 2 + config.minTactileGapMm + radius;
+    const endY = Math.max(startY + 1, preliminaryBounds.maxYMm - radius);
+    yTickPositionsMm = yTickPositionsFor(startY, endY);
 
     const built = buildPlate(config, {
       xMm: xTicks,
+      yMm: yTickPositionsMm,
       titleLineCount: Math.max(1, emittedTitleLines.length),
       hasXAxisLabel,
       hasYAxisLabel,
+      yTickLabelMaxWidthMm,
     });
     group = built.group;
     plotBounds = built.plotBounds;
     elements.push(...built.structuralElements);
 
-    const startY =
-      plotBounds.originYMm + config.axisWidthMm / 2 + config.minTactileGapMm + radius;
-    const endY = Math.max(startY + 1, plotBounds.maxYMm - radius);
-    const scaled = scalePointsNumeric(points, startX, endX, startY, endY);
+    const ySpan = yScaleMax - yScaleMin;
+    const scaled = points.map((p) => ({
+      xMm: xSpan > 0 ? startX + ((p.x - xScaleMin) / xSpan) * (endX - startX) : (startX + endX) / 2,
+      yMm: ySpan > 0 ? startY + ((p.y - yScaleMin) / ySpan) * (endY - startY) : (startY + endY) / 2,
+    }));
 
     const pointGeometry = createClosedCylinderGeometry(
       radius,
@@ -707,6 +831,99 @@ export function compileChart(
         },
       });
     });
+
+    // Numeric X-tick Braille labels.
+    xTickValues.forEach((val, idx) => {
+      const labelText = formatTickValue(val);
+      const spanMm = measureBrailleSpanMm(textToBraille(labelText).cells.length, config);
+      const leftEdge = Math.max(
+        config.marginMm,
+        Math.min(config.plateWidthMm - config.marginMm - spanMm, xTicks[idx] - spanMm / 2),
+      );
+      const labelBounds = addBrailleText(
+        group,
+        `braille-x-tick-${idx}`,
+        "braille-label",
+        labelText,
+        {
+          xMm: leftEdge + dotRadius,
+          yMm:
+            plotBounds.originYMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm - dotRadius,
+        },
+        config,
+        dotGeometry,
+        brailleMaterial,
+      );
+      if (labelBounds) {
+        elements.push(labelBounds);
+        labelElements.push(labelBounds);
+      }
+    });
+  }
+
+  // Y-axis tick Braille labels (all chart types: right-aligned toward each Y-tick, 3 mm dot-edge clearance).
+  const yTickRightEdgeMm =
+    plotBounds.originXMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm;
+  const yTickLabelElements: TactileElementBounds[] = [];
+  yTickStrings.forEach((text, idx) => {
+    const spanMm = measureBrailleSpanMm(textToBraille(text).cells.length, config);
+    const leftEdge = yTickRightEdgeMm - spanMm;
+    const tickY = yTickPositionsMm[idx];
+    if (leftEdge < config.marginMm) {
+      compileIssues.push({
+        id: `y-tick-out-of-bounds-${idx}`,
+        kind: "out-of-bounds",
+        message: `Y-axis tick label "${text}" exceeds left plate margin.`,
+        positionMm: {
+          xMm: config.marginMm,
+          yMm: tickY,
+          zMm: config.plateThicknessMm + config.brailleDotHeightMm,
+        },
+        measuredGapMm: leftEdge - config.marginMm,
+        requiredGapMm: 0,
+        elementIds: [`braille-y-tick-${idx}`],
+      });
+      return;
+    }
+
+    const yLabelBounds = addBrailleText(
+      group,
+      `braille-y-tick-${idx}`,
+      "braille-label",
+      text,
+      {
+        xMm: leftEdge + dotRadius,
+        yMm: tickY + config.brailleDotSpacingMm,
+      },
+      config,
+      dotGeometry,
+      brailleMaterial,
+    );
+    if (yLabelBounds) {
+      elements.push(yLabelBounds);
+      yTickLabelElements.push(yLabelBounds);
+    }
+  });
+
+  for (let i = 0; i < yTickLabelElements.length - 1; i++) {
+    const lower = yTickLabelElements[i];
+    const upper = yTickLabelElements[i + 1];
+    const verticalGap = upper.boundsMm.minY - lower.boundsMm.maxY;
+    if (verticalGap < 0) {
+      compileIssues.push({
+        id: `y-tick-overlap-${i}-${i + 1}`,
+        kind: "data-braille",
+        message: `Y-tick labels ${lower.id} and ${upper.id} overlap vertically.`,
+        positionMm: {
+          xMm: yTickRightEdgeMm,
+          yMm: (lower.boundsMm.maxY + upper.boundsMm.minY) / 2,
+          zMm: config.plateThicknessMm + config.brailleDotHeightMm,
+        },
+        measuredGapMm: verticalGap,
+        requiredGapMm: 0,
+        elementIds: [lower.id, upper.id],
+      });
+    }
   }
 
   // S2: Detect overlapping category Braille labels without truncating.
