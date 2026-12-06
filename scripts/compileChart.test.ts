@@ -314,3 +314,154 @@ test("S8: every sub-mesh is a closed 2-manifold with positive signed volume", ()
   assert.equal(nonManifoldEdges, 0);
   assert.equal(nonPositiveVolumes, 0);
 });
+
+const SAMPLE_LINE_CHART: ChartSemanticData = {
+  chartType: "line",
+  title: "Velocity vs Time",
+  xAxisLabel: "Time s",
+  yAxisLabel: "m/s",
+  dataPoints: [
+    { x: 0, y: 0 },
+    { x: 2, y: 4.5 },
+    { x: 4, y: 3.2 },
+    { x: 6, y: 9.8 },
+    { x: 8, y: 12.1 },
+  ],
+  confidence: 1,
+  audioScript: "Line chart of velocity over time.",
+};
+
+const SAMPLE_SCATTER_CHART: ChartSemanticData = {
+  chartType: "scatter",
+  title: "Height vs Mass",
+  xAxisLabel: "Mass kg",
+  yAxisLabel: "Height cm",
+  dataPoints: [
+    { x: 45, y: 152 },
+    { x: 58, y: 165 },
+    { x: 64, y: 171 },
+    { x: 75, y: 179 },
+    { x: 88, y: 185 },
+  ],
+  confidence: 1,
+  audioScript: "Scatter plot of height versus mass.",
+};
+
+function assertClosedManifoldGroup(group: THREE.Group, label: string) {
+  const va = new THREE.Vector3();
+  const vb = new THREE.Vector3();
+  const vc = new THREE.Vector3();
+  const cross = new THREE.Vector3();
+  let meshCount = 0;
+  let totalEdges = 0;
+
+  group.updateWorldMatrix(true, true);
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    meshCount++;
+
+    const pos = mesh.geometry.getAttribute("position");
+    const index = mesh.geometry.getIndex();
+    const count = index ? index.count : pos.count;
+    const edgeCounts = new Map<string, number>();
+    let signedVolume6 = 0;
+
+    for (let i = 0; i + 2 < count; i += 3) {
+      const i0 = index ? index.getX(i) : i;
+      const i1 = index ? index.getX(i + 1) : i + 1;
+      const i2 = index ? index.getX(i + 2) : i + 2;
+
+      va.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld);
+      vb.fromBufferAttribute(pos, i1).applyMatrix4(mesh.matrixWorld);
+      vc.fromBufferAttribute(pos, i2).applyMatrix4(mesh.matrixWorld);
+
+      cross.crossVectors(vb, vc);
+      signedVolume6 += va.dot(cross);
+
+      const ka = quantizeVertex(va);
+      const kb = quantizeVertex(vb);
+      const kc = quantizeVertex(vc);
+      for (const key of [edgeKey(ka, kb), edgeKey(kb, kc), edgeKey(kc, ka)]) {
+        edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + 1);
+      }
+    }
+
+    assert.ok(signedVolume6 > 0, `${label} ${mesh.name} non-positive volume: ${signedVolume6}`);
+    for (const c of edgeCounts.values()) {
+      totalEdges++;
+      assert.equal(c, 2, `${label} ${mesh.name} non-manifold edge count ${c}`);
+    }
+  });
+  assert.ok(meshCount > 0 && totalEdges > 0);
+}
+
+test("line chart: deterministic STL, closed meshes, capsule contract, shared groupId, axis labels", () => {
+  const res1 = compileChart(SAMPLE_LINE_CHART, DEFAULT_PLATE_CONFIG);
+  const res2 = compileChart(SAMPLE_LINE_CHART, DEFAULT_PLATE_CONFIG);
+
+  const stl1 = Buffer.from(exportGroupToStl(res1.group));
+  const stl2 = Buffer.from(exportGroupToStl(res2.group));
+  assert.equal(Buffer.compare(stl1, stl2), 0);
+  assert.equal(validateMesh(res1.group).ok, true);
+  assertAllVerticesInPlateBounds(res1.group);
+  assertClosedManifoldGroup(res1.group, "line");
+
+  assert.ok(res1.elements.some((el) => el.kind === "axis" && el.shape.type === "rect"));
+  assert.ok(res1.elements.some((el) => el.kind === "tick" && el.shape.type === "rect"));
+  assert.ok(res1.elements.some((el) => el.id === "braille-x-axis"));
+  assert.ok(res1.elements.some((el) => el.id === "braille-y-axis"));
+
+  const segs = res1.elements.filter((el) => el.kind === "line-segment");
+  assert.equal(segs.length, SAMPLE_LINE_CHART.dataPoints.length - 1);
+  for (let i = 0; i < segs.length; i++) {
+    assert.equal(segs[i].shape.type, "capsule");
+    assert.equal(segs[i].groupId, "line-series-0");
+    if (i > 0) {
+      const prev = segs[i - 1].shape;
+      const curr = segs[i].shape;
+      if (prev.type === "capsule" && curr.type === "capsule") {
+        assert.ok(Math.abs(prev.bx - curr.ax) < 1e-6);
+        assert.ok(Math.abs(prev.by - curr.ay) < 1e-6);
+      }
+    }
+  }
+});
+
+test("scatter chart: deterministic STL, closed meshes, circle contract, in-bounds", () => {
+  const res1 = compileChart(SAMPLE_SCATTER_CHART, DEFAULT_PLATE_CONFIG);
+  const res2 = compileChart(SAMPLE_SCATTER_CHART, DEFAULT_PLATE_CONFIG);
+
+  const stl1 = Buffer.from(exportGroupToStl(res1.group));
+  const stl2 = Buffer.from(exportGroupToStl(res2.group));
+  assert.equal(Buffer.compare(stl1, stl2), 0);
+  assert.equal(validateMesh(res1.group).ok, true);
+  assertAllVerticesInPlateBounds(res1.group);
+  assertClosedManifoldGroup(res1.group, "scatter");
+
+  const pts = res1.elements.filter((el) => el.kind === "scatter-point");
+  assert.equal(pts.length, SAMPLE_SCATTER_CHART.dataPoints.length);
+  for (const pt of pts) {
+    assert.equal(pt.shape.type, "circle");
+    if (pt.shape.type === "circle") {
+      assert.equal(pt.shape.radiusMm, DEFAULT_PLATE_CONFIG.pointDiameterMm / 2);
+    }
+  }
+});
+
+test("unsupported chart: does not throw and returns empty plate with compileIssue", () => {
+  const unsupported: ChartSemanticData = {
+    chartType: "unsupported",
+    title: "Cell Diagram",
+    xAxisLabel: "",
+    yAxisLabel: "",
+    dataPoints: [],
+    confidence: 0.9,
+    audioScript: "Biological cell diagram.",
+    unsupportedReason: "Organic anatomy diagram is not a STEM bar/line/scatter chart.",
+  };
+  const res = compileChart(unsupported, DEFAULT_PLATE_CONFIG);
+  assert.equal(validateMesh(res.group).ok, true);
+  assert.ok(res.compileIssues.length >= 1);
+  assert.equal(res.elements.some((el) => el.kind === "bar" || el.kind === "line-segment" || el.kind === "scatter-point"), false);
+});
