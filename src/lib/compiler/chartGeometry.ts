@@ -660,7 +660,7 @@ export function compileChart(
     );
 
     const startY =
-      preliminaryBounds.originYMm + config.axisWidthMm / 2 + config.minTactileGapMm + halfWidth;
+      preliminaryBounds.originYMm + config.tickLengthMm / 2 + config.minTactileGapMm + halfWidth;
     const endY = Math.max(startY + 1, preliminaryBounds.maxYMm - halfWidth);
     yTickPositionsMm = yTickPositionsFor(startY, endY);
 
@@ -691,12 +691,36 @@ export function compileChart(
     const totalHeight = config.embedMm + config.tactileLineHeightMm;
     const centerZ = config.plateThicknessMm - config.embedMm + totalHeight / 2;
 
-    scaled.forEach((pt, idx) => {
-      const joint = new THREE.Mesh(jointGeometry, dataMaterial);
-      joint.name = `line-joint-${idx}`;
-      joint.position.set(pt.xMm, pt.yMm, config.plateThicknessMm);
-      group.add(joint);
-    });
+    if (scaled.length === 1) {
+      const pt = scaled[0];
+      const ptMesh = new THREE.Mesh(jointGeometry, dataMaterial);
+      ptMesh.name = "line-point-0";
+      ptMesh.position.set(pt.xMm, pt.yMm, config.plateThicknessMm);
+      group.add(ptMesh);
+      elements.push({
+        id: "line-point-0",
+        kind: "scatter-point",
+        boundsMm: {
+          minX: pt.xMm - halfWidth,
+          minY: pt.yMm - halfWidth,
+          maxX: pt.xMm + halfWidth,
+          maxY: pt.yMm + halfWidth,
+        },
+        shape: {
+          type: "circle",
+          cx: pt.xMm,
+          cy: pt.yMm,
+          radiusMm: halfWidth,
+        },
+      });
+    } else {
+      scaled.forEach((pt, idx) => {
+        const joint = new THREE.Mesh(jointGeometry, dataMaterial);
+        joint.name = `line-joint-${idx}`;
+        joint.position.set(pt.xMm, pt.yMm, config.plateThicknessMm);
+        group.add(joint);
+      });
+    }
 
     for (let i = 0; i < scaled.length - 1; i++) {
       const a = scaled[i];
@@ -780,7 +804,7 @@ export function compileChart(
     );
 
     const startY =
-      preliminaryBounds.originYMm + config.axisWidthMm / 2 + config.minTactileGapMm + radius;
+      preliminaryBounds.originYMm + config.tickLengthMm / 2 + config.minTactileGapMm + radius;
     const endY = Math.max(startY + 1, preliminaryBounds.maxYMm - radius);
     yTickPositionsMm = yTickPositionsFor(startY, endY);
 
@@ -1044,6 +1068,25 @@ export function compileChart(
         elementIds: ["braille-y-axis"],
       });
     }
+  }
+
+  const hasDataElement = elements.some(
+    (el) => el.kind === "bar" || el.kind === "line-segment" || el.kind === "scatter-point",
+  );
+  if (!hasDataElement) {
+    compileIssues.push({
+      id: "no-plottable-data",
+      kind: "out-of-bounds",
+      message: "No plottable data elements were generated.",
+      positionMm: {
+        xMm: plotBounds.originXMm + plotBounds.widthMm / 2,
+        yMm: plotBounds.originYMm + plotBounds.heightMm / 2,
+        zMm: config.plateThicknessMm,
+      },
+      measuredGapMm: 0,
+      requiredGapMm: 0,
+      elementIds: ["axis-x"],
+    });
   }
 
   return {

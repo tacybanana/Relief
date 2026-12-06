@@ -507,3 +507,61 @@ test("Braille Y-tick (all types) and X-tick (line/scatter) labels are in-bounds 
     }
   }
 });
+
+test("B1: line and scatter data-to-tick edge gaps >= minTactileGapMm including min x=0, y=0", () => {
+  const zeroOriginScatter: ChartSemanticData = {
+    chartType: "scatter",
+    title: "Zero Origin",
+    xAxisLabel: "X",
+    yAxisLabel: "Y",
+    dataPoints: [
+      { x: 0, y: 0 },
+      { x: 5, y: 5 },
+      { x: 10, y: 10 },
+    ],
+    confidence: 1,
+    audioScript: "Scatter from origin.",
+  };
+
+  for (const sample of [SAMPLE_LINE_CHART, SAMPLE_SCATTER_CHART, zeroOriginScatter]) {
+    const res = compileChart(sample, DEFAULT_PLATE_CONFIG);
+    const dataEls = res.elements.filter(
+      (el) => el.kind === "line-segment" || el.kind === "scatter-point",
+    );
+    const tickEls = res.elements.filter((el) => el.kind === "tick");
+    assert.ok(dataEls.length > 0 && tickEls.length > 0);
+    for (const d of dataEls) {
+      for (const t of tickEls) {
+        const gap = rectGap2D(d.boundsMm, t.boundsMm);
+        assert.ok(
+          gap >= DEFAULT_PLATE_CONFIG.minTactileGapMm - 1e-4,
+          `${sample.title}: ${d.id} too close to ${t.id}: ${gap.toFixed(3)} mm`,
+        );
+      }
+    }
+  }
+});
+
+test("S1: empty/all-zero charts emit no-plottable-data issue; single-point line emits scatter-point", () => {
+  const emptyCases: ChartSemanticData[] = [
+    { ...SAMPLE_CHART, dataPoints: [] },
+    { ...SAMPLE_CHART, dataPoints: [{ label: "A", x: 1, y: 0 }, { label: "B", x: 2, y: 0 }] },
+    { ...SAMPLE_LINE_CHART, dataPoints: [] },
+    { ...SAMPLE_SCATTER_CHART, dataPoints: [] },
+  ];
+  for (const c of emptyCases) {
+    const res = compileChart(c, DEFAULT_PLATE_CONFIG);
+    assert.ok(
+      res.compileIssues.some((i) => i.id === "no-plottable-data" && i.kind === "out-of-bounds"),
+      `Expected no-plottable-data issue for ${c.chartType}`,
+    );
+  }
+
+  const singleLine: ChartSemanticData = {
+    ...SAMPLE_LINE_CHART,
+    dataPoints: [{ x: 3, y: 7 }],
+  };
+  const res = compileChart(singleLine, DEFAULT_PLATE_CONFIG);
+  assert.equal(res.elements.some((el) => el.id === "line-point-0" && el.kind === "scatter-point"), true);
+  assert.equal(validateMesh(res.group).ok, true);
+});
