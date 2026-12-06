@@ -1,9 +1,26 @@
-import { createPartFromBase64, GoogleGenAI } from "@google/genai";
+import { createPartFromBase64 } from "@google/genai";
 import { chartResponseJsonSchema, chartSystemPrompt } from "@/lib/ai/chartPrompt";
-import { validateChartImage } from "@/lib/ai/validateChartImage";
+import { chartSemanticError } from "@/lib/ai/chartSemantics";
+import { createGenerateChartContent, generateChartContentWithTimeout } from "@/lib/ai/geminiClient";
+import { MAX_IMAGE_BYTES, validateChartImage } from "@/lib/ai/validateChartImage";
 import { chartSemanticDataSchema } from "@/types/tactile";
 
+// Vercel Hobby allows a 300s default and maximum duration:
+// https://vercel.com/docs/functions/limitations#max-duration
+export const maxDuration = 30;
+
+const GEMINI_TIMEOUT_MS = 25_000;
+
+// A 4 MiB image arrives inside a multipart envelope, so allow framing overhead
+// before the exact 4 MiB file check runs after parsing.
+const MAX_REQUEST_BYTES = MAX_IMAGE_BYTES + 64 * 1024;
+
 export async function POST(request: Request) {
+  const contentLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+    return Response.json({ error: "The image must be at most 4 MB (4,194,304 bytes)." }, { status: 413 });
+  }
+
   let image: FormDataEntryValue | null;
   try {
     image = (await request.formData()).get("image");
@@ -30,12 +47,11 @@ export async function POST(request: Request) {
     createPartFromBase64(Buffer.from(await image.arrayBuffer()).toString("base64"), image.type),
   ];
   const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
-  const client = new GoogleGenAI({ apiKey });
-  let responseText: string | undefined;
-  let extractionTimeMs: number;
-  try {
-    const start = performance.now();
-    const response = await client.models.generateContent({
+  const generate = createGenerateChartContent(apiKey);
+  const start = performance.now();
+  const extraction = await generateChartContentWithTimeout(
+    generate,
+    {
       model,
       contents,
       config: {
@@ -43,12 +59,19 @@ export async function POST(request: Request) {
         responseMimeType: "application/json",
         responseJsonSchema: chartResponseJsonSchema,
       },
-    });
-    extractionTimeMs = Math.round(performance.now() - start);
-    responseText = response.text;
-  } catch {
-    return Response.json({ error: "The chart extraction service failed." }, { status: 502 });
+    },
+    GEMINI_TIMEOUT_MS,
+  );
+
+  if (!extraction.ok) {
+    return Response.json(
+      { error: extraction.timedOut ? "The chart extraction service timed out." : "The chart extraction service failed." },
+      { status: extraction.timedOut ? 504 : 502 },
+    );
   }
+
+  const extractionTimeMs = Math.round(performance.now() - start);
+  const responseText = extraction.text;
 
   let payload: unknown;
   try {
@@ -60,6 +83,11 @@ export async function POST(request: Request) {
   const result = chartSemanticDataSchema.safeParse(payload);
   if (!result.success) {
     return Response.json({ error: "Invalid chart data.", issues: result.error.issues }, { status: 502 });
+  }
+
+  const semanticError = chartSemanticError(result.data);
+  if (semanticError) {
+    return Response.json({ error: semanticError }, { status: 502 });
   }
 
   return Response.json({ data: result.data, extractionTimeMs });
