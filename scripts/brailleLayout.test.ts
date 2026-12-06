@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 // Node --experimental-strip-types resolves the explicit .ts extension at runtime.
 // tsc would require allowImportingTsExtensions, which this project's tsconfig
 // does not enable, so suppress that single diagnostic here.
-// @ts-ignore TS5097
+// @ts-expect-error TS5097
 import { layoutBraille } from "../src/lib/braille/brailleLayout.ts";
 
 const spacing = { dotSpacingMm: 2.5, cellSpacingMm: 6 };
