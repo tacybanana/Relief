@@ -9,15 +9,29 @@ import { buildPlate, createRaisedBoxMesh, getPlotBounds } from "./plateBuilder.t
 // @ts-expect-error TS5097: Node --experimental-strip-types requires .ts extension
 import { DEFAULT_PLATE_CONFIG } from "./plateConfig.ts";
 
+export type ElementShape =
+  | { type: "rect"; minX: number; minY: number; maxX: number; maxY: number }
+  | { type: "capsule"; ax: number; ay: number; bx: number; by: number; radiusMm: number }
+  | { type: "circle"; cx: number; cy: number; radiusMm: number };
+
 export interface TactileElementBounds {
   id: string;
-  kind: "bar" | "braille-title" | "braille-label";
+  kind:
+    | "bar"
+    | "axis"
+    | "tick"
+    | "line-segment"
+    | "scatter-point"
+    | "braille-title"
+    | "braille-label";
   boundsMm: {
     minX: number;
     minY: number;
     maxX: number;
     maxY: number;
   };
+  shape: ElementShape;
+  groupId?: string;
 }
 
 export interface CompileChartResult {
@@ -51,23 +65,18 @@ export function createBrailleDotGeometry(
     return idx;
   };
 
-  // Bottom center vertex at z = -embedMm (index 0).
   const bottomCenter = pushVertex(0, 0, -embedMm);
-
-  // Bottom ring at z = -embedMm.
   const bottomRing: number[] = [];
   for (let s = 0; s < radialSegments; s++) {
     const phi = (s / radialSegments) * Math.PI * 2;
     bottomRing.push(pushVertex(radius * Math.cos(phi), radius * Math.sin(phi), -embedMm));
   }
 
-  // Bottom cap triangles (normal points -Z).
   for (let s = 0; s < radialSegments; s++) {
     const next = (s + 1) % radialSegments;
     indices.push(bottomCenter, bottomRing[next], bottomRing[s]);
   }
 
-  // Dome rings from z = 0 (theta = 0) up toward apex (theta < PI/2).
   const domeRings: number[][] = [];
   for (let r = 0; r < rings; r++) {
     const theta = (r / rings) * (Math.PI / 2);
@@ -81,7 +90,6 @@ export function createBrailleDotGeometry(
     domeRings.push(ring);
   }
 
-  // Connect bottom ring (-embedMm) to domeRings[0] (z = 0).
   for (let s = 0; s < radialSegments; s++) {
     const next = (s + 1) % radialSegments;
     const b0 = bottomRing[s];
@@ -91,7 +99,6 @@ export function createBrailleDotGeometry(
     indices.push(b0, b1, t1, b0, t1, t0);
   }
 
-  // Connect consecutive dome rings.
   for (let r = 0; r < rings - 1; r++) {
     const lower = domeRings[r];
     const upper = domeRings[r + 1];
@@ -101,12 +108,64 @@ export function createBrailleDotGeometry(
     }
   }
 
-  // Top cap to apex at z = heightMm.
   const apex = pushVertex(0, 0, heightMm);
   const topRing = domeRings[rings - 1];
   for (let s = 0; s < radialSegments; s++) {
     const next = (s + 1) % radialSegments;
     indices.push(topRing[s], topRing[next], apex);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * Builds a closed, watertight indexed Z-up cylinder (no UV seam duplicates)
+ * from z = -embedMm to z = heightMm.
+ */
+function createClosedCylinderGeometry(
+  radiusMm: number,
+  heightMm: number,
+  embedMm: number,
+  radialSegments = 12,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  const pushVertex = (x: number, y: number, z: number): number => {
+    const idx = positions.length / 3;
+    positions.push(x, y, z);
+    return idx;
+  };
+
+  const bottomCenter = pushVertex(0, 0, -embedMm);
+  const topCenter = pushVertex(0, 0, heightMm);
+  const bottomRing: number[] = [];
+  const topRing: number[] = [];
+
+  for (let s = 0; s < radialSegments; s++) {
+    const phi = (s / radialSegments) * Math.PI * 2;
+    const x = radiusMm * Math.cos(phi);
+    const y = radiusMm * Math.sin(phi);
+    bottomRing.push(pushVertex(x, y, -embedMm));
+    topRing.push(pushVertex(x, y, heightMm));
+  }
+
+  for (let s = 0; s < radialSegments; s++) {
+    const next = (s + 1) % radialSegments;
+    indices.push(bottomCenter, bottomRing[next], bottomRing[s]);
+    indices.push(topRing[s], topRing[next], topCenter);
+    indices.push(
+      bottomRing[s],
+      bottomRing[next],
+      topRing[next],
+      bottomRing[s],
+      topRing[next],
+      topRing[s],
+    );
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -123,6 +182,58 @@ function measureBrailleSpanMm(cellCount: number, config: PlateConfig): number {
     config.brailleDotSpacingMm +
     config.brailleDotBaseDiameterMm
   );
+}
+
+/**
+ * Formats tick numbers compactly without trailing zeros or floating-point noise.
+ */
+export function formatTickValue(value: number): string {
+  if (Math.abs(value) < 1e-12) return "0";
+  return String(Number(value.toPrecision(6)));
+}
+
+/**
+ * Computes deterministic nice tick values using 1/2/5 * 10^n steps (3-6 ticks,
+ * preferring 3-5 ticks; e.g. 0..9.8 -> [0, 2, 4, 6, 8, 10]).
+ */
+export function computeNiceTicks(minVal: number, maxVal: number): number[] {
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return [0, 1];
+  if (Math.abs(maxVal - minVal) < 1e-12) {
+    const step = minVal === 0 ? 1 : Math.pow(10, Math.floor(Math.log10(Math.abs(minVal))));
+    return [minVal - step, minVal, minVal + step];
+  }
+
+  const lo = Math.min(minVal, maxVal);
+  const hi = Math.max(minVal, maxVal);
+  const span = hi - lo;
+  const baseExp = Math.floor(Math.log10(span / 4));
+  const multipliers = [1, 2, 5];
+
+  let fallback: number[] | null = null;
+  for (let exp = baseExp - 1; exp <= baseExp + 3; exp++) {
+    const mag = Math.pow(10, exp);
+    for (const m of multipliers) {
+      const step = m * mag;
+      const start = Math.floor(lo / step + 1e-9) * step;
+      const end = Math.ceil(hi / step - 1e-9) * step;
+      const count = Math.round((end - start) / step) + 1;
+      if (count >= 3 && count <= 6) {
+        const ticks: number[] = [];
+        for (let i = 0; i < count; i++) {
+          const val = start + i * step;
+          ticks.push(Math.abs(val) < 1e-12 ? 0 : Number(val.toPrecision(10)));
+        }
+        if (count <= 5 || (lo === 0 && m === 2 && count === 6)) {
+          return ticks;
+        }
+        if (!fallback) fallback = ticks;
+      }
+    }
+  }
+
+  if (fallback) return fallback;
+  const step = span / 3;
+  return [0, 1, 2, 3].map((i) => Number((lo + i * step).toPrecision(6)));
 }
 
 function wrapTitleLines(
@@ -202,10 +313,12 @@ function addBrailleText(
     if (dot.yMm + dotRadius > maxY) maxY = dot.yMm + dotRadius;
   });
 
+  const boundsMm = { minX, minY, maxX, maxY };
   return {
     id: idPrefix,
     kind,
-    boundsMm: { minX, minY, maxX, maxY },
+    boundsMm,
+    shape: { type: "rect", ...boundsMm },
   };
 }
 
@@ -227,31 +340,57 @@ function collectUnsupportedChars(data: ChartSemanticData): string[] {
 }
 
 /**
- * Deterministically compiles `ChartSemanticData` (Phase 1: `'bar'` charts)
- * into a 3D Three.js `Group` in millimetres, a 2D element bounding list,
- * and compile-time issues / unsupported Braille character diagnostics.
+ * Deterministically compiles `ChartSemanticData` (`bar`, `line`, `scatter`,
+ * or `unsupported`) into a 3D Three.js `Group` in millimetres, a 2D element
+ * bounding/shape list, and compile-time issues / unsupported Braille characters.
  */
 export function compileChart(
   data: ChartSemanticData,
   config: PlateConfig = DEFAULT_PLATE_CONFIG,
 ): CompileChartResult {
   const startMs = performance.now();
-
-  if (data.chartType !== "bar") {
-    throw new Error(`Unsupported chartType "${data.chartType}" in Phase 1 bar-only compiler.`);
-  }
-
-  const points = data.dataPoints;
   const elements: TactileElementBounds[] = [];
   const compileIssues: CollisionIssue[] = [];
   const unsupportedChars = collectUnsupportedChars(data);
 
+  if (data.chartType === "unsupported") {
+    const { group, structuralElements } = buildPlate(config, { xMm: [], yMm: [] });
+    elements.push(...structuralElements);
+    compileIssues.push({
+      id: "unsupported-chart-type",
+      kind: "out-of-bounds",
+      message:
+        data.unsupportedReason?.trim() || "Chart type is unsupported for tactile compilation.",
+      positionMm: {
+        xMm: config.plateWidthMm / 2,
+        yMm: config.plateDepthMm / 2,
+        zMm: config.plateThicknessMm,
+      },
+      measuredGapMm: 0,
+      requiredGapMm: 0,
+      elementIds: ["axis-x"],
+    });
+    return {
+      group,
+      elements,
+      compileIssues,
+      unsupportedChars,
+      compileTimeMs: performance.now() - startMs,
+    };
+  }
+
+  const points = data.dataPoints;
   const dotRadius = config.brailleDotBaseDiameterMm / 2;
+  const hasXAxisLabel = data.xAxisLabel.trim().length > 0;
+  const hasYAxisLabel = data.yAxisLabel.trim().length > 0;
   const maxTitleWidthMm = config.plateWidthMm - 2 * config.marginMm - config.cornerNotchMm;
   const wrapped = wrapTitleLines(data.title, maxTitleWidthMm, config);
 
-  // Reserve at least 15 mm of plot height; drop overflowing title lines rather than clipping plot.
-  const baseBounds = getPlotBounds(config, 1);
+  const baseBounds = getPlotBounds(config, {
+    titleLineCount: 1,
+    hasXAxisLabel,
+    hasYAxisLabel,
+  });
   const maxTitleLinesAllowed = Math.max(
     1,
     Math.floor((baseBounds.maxYMm - baseBounds.originYMm - 15) / config.brailleLineSpacingMm) + 1,
@@ -259,7 +398,30 @@ export function compileChart(
   const emittedTitleLines = wrapped.lines.slice(0, maxTitleLinesAllowed);
   const titleTruncated = wrapped.overflowed || wrapped.lines.length > emittedTitleLines.length;
 
-  const preliminaryBounds = getPlotBounds(config, Math.max(1, emittedTitleLines.length));
+  // Compute nice Y-axis tick values first so we can reserve exact left margin width.
+  const positiveBarMax =
+    data.chartType === "bar"
+      ? Math.max(...points.map((p) => p.y).filter((y) => y > 0), 0)
+      : 0;
+  const yTickValues =
+    data.chartType === "bar"
+      ? computeNiceTicks(0, positiveBarMax > 0 ? positiveBarMax : 1)
+      : computeNiceTicks(
+          points.length > 0 ? Math.min(...points.map((p) => p.y)) : 0,
+          points.length > 0 ? Math.max(...points.map((p) => p.y)) : 1,
+        );
+  const yTickStrings = yTickValues.map(formatTickValue);
+  const yTickLabelMaxWidthMm = yTickStrings.reduce(
+    (maxW, s) => Math.max(maxW, measureBrailleSpanMm(textToBraille(s).cells.length, config)),
+    0,
+  );
+
+  const preliminaryBounds = getPlotBounds(config, {
+    titleLineCount: Math.max(1, emittedTitleLines.length),
+    hasXAxisLabel,
+    hasYAxisLabel,
+    yTickLabelMaxWidthMm,
+  });
 
   if (titleTruncated) {
     compileIssues.push({
@@ -277,73 +439,7 @@ export function compileChart(
     });
   }
 
-  // S6: Keep bar 0 clear of Y-axis tick right tip by at least minTactileGapMm.
-  const startX =
-    preliminaryBounds.originXMm +
-    config.axisWidthMm / 2 +
-    config.tickLengthMm / 2 +
-    config.minTactileGapMm;
-  const availW = Math.max(10, preliminaryBounds.maxXMm - startX);
-  const n = points.length;
-
-  let barWidthMm = 0;
-  let gapMm = config.minTactileGapMm;
-  if (n > 0) {
-    const rawBarWidth = (availW - (n - 1) * config.minTactileGapMm) / n;
-    if (rawBarWidth >= config.minBarWidthMm) {
-      barWidthMm = Math.min(25, rawBarWidth);
-      if (n > 1) {
-        gapMm = (availW - n * barWidthMm) / (n - 1);
-      }
-    } else {
-      barWidthMm = Math.max(1, rawBarWidth);
-      gapMm = n > 1 ? Math.max(0.5, (availW - n * barWidthMm) / (n - 1)) : 0;
-    }
-
-    if (barWidthMm < config.minBarWidthMm) {
-      compileIssues.push({
-        id: "bar-width-below-min",
-        kind: "data-data",
-        message: `Bar width (${barWidthMm.toFixed(2)} mm) is below BANA minimum (${config.minBarWidthMm} mm).`,
-        positionMm: {
-          xMm: startX + barWidthMm / 2,
-          yMm: preliminaryBounds.originYMm,
-          zMm: config.plateThicknessMm + config.dataReliefHeightMm,
-        },
-        measuredGapMm: barWidthMm,
-        requiredGapMm: config.minBarWidthMm,
-        elementIds: ["bar-0"],
-      });
-    }
-
-    if (n > 1 && gapMm < config.minTactileGapMm) {
-      compileIssues.push({
-        id: "bar-gap-below-min",
-        kind: "data-data",
-        message: `Bar gap (${gapMm.toFixed(2)} mm) is below minimum tactile gap (${config.minTactileGapMm} mm).`,
-        positionMm: {
-          xMm: startX + barWidthMm + gapMm / 2,
-          yMm: preliminaryBounds.originYMm,
-          zMm: config.plateThicknessMm + config.dataReliefHeightMm,
-        },
-        measuredGapMm: gapMm,
-        requiredGapMm: config.minTactileGapMm,
-        elementIds: ["bar-0", "bar-1"],
-      });
-    }
-  }
-
-  const barCentersX: number[] = [];
-  for (let i = 0; i < n; i++) {
-    barCentersX.push(startX + i * (barWidthMm + gapMm) + barWidthMm / 2);
-  }
-
-  const { group, plotBounds } = buildPlate(config, {
-    xMm: barCentersX,
-    titleLineCount: Math.max(1, emittedTitleLines.length),
-  });
-
-  const barMaterial = new THREE.MeshStandardMaterial({
+  const dataMaterial = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
     roughness: 0.45,
     metalness: 0.1,
@@ -353,112 +449,507 @@ export function compileChart(
     roughness: 0.35,
     metalness: 0.05,
   });
-
   const dotGeometry = createBrailleDotGeometry(
     config.brailleDotBaseDiameterMm,
     config.brailleDotHeightMm,
     config.embedMm,
   );
 
-  // S7: Scale strictly by positive maxY (so 0..1 charts use their real max).
-  const positiveValues = points.map((p) => p.y).filter((y) => y > 0);
-  const maxY = positiveValues.length > 0 ? Math.max(...positiveValues) : 1;
-  const maxBarHeight = Math.max(1, plotBounds.heightMm - config.axisWidthMm / 2);
+  // S6: Keep data elements clear of Y-axis tick right tip by at least minTactileGapMm.
+  const baseStartX =
+    preliminaryBounds.originXMm +
+    config.axisWidthMm / 2 +
+    config.tickLengthMm / 2 +
+    config.minTactileGapMm;
 
+  const yScaleMin = yTickValues[0];
+  const yScaleMax = yTickValues[yTickValues.length - 1];
+  const yTickPositionsFor = (minPlotY: number, maxPlotY: number): number[] => {
+    const span = yScaleMax - yScaleMin;
+    return yTickValues.map((v) =>
+      span > 0 ? minPlotY + ((v - yScaleMin) / span) * (maxPlotY - minPlotY) : (minPlotY + maxPlotY) / 2,
+    );
+  };
+
+  let group: THREE.Group;
+  let plotBounds: ReturnType<typeof getPlotBounds>;
+  let yTickPositionsMm: number[] = [];
   const labelElements: TactileElementBounds[] = [];
 
-  points.forEach((point, index) => {
-    const xMin = startX + index * (barWidthMm + gapMm);
-    const yMin = plotBounds.originYMm + config.axisWidthMm / 2;
+  if (data.chartType === "bar") {
+    const availW = Math.max(10, preliminaryBounds.maxXMm - baseStartX);
+    const n = points.length;
 
-    if (point.y < 0) {
-      compileIssues.push({
-        id: `negative-bar-${index}`,
-        kind: "out-of-bounds",
-        message: `Negative bar value (${point.y}) at index ${index} is not supported in MVP.`,
-        positionMm: {
-          xMm: barCentersX[index],
-          yMm: plotBounds.originYMm,
-          zMm: config.plateThicknessMm,
-        },
-        measuredGapMm: point.y,
-        requiredGapMm: 0,
-        elementIds: [`bar-${index}`],
-      });
-    } else if (point.y > 0) {
-      const barHeightMm = Math.max(0.5, (point.y / maxY) * maxBarHeight);
-      const barMesh = createRaisedBoxMesh(
-        `bar-${index}`,
-        xMin,
-        yMin,
-        barWidthMm,
-        barHeightMm,
-        config.dataReliefHeightMm,
-        config,
-        barMaterial,
-      );
-      group.add(barMesh);
+    let barWidthMm = 0;
+    let gapMm = config.minTactileGapMm;
+    if (n > 0) {
+      const targetGap = config.minTactileGapMm + 1e-6;
+      const rawBarWidth = (availW - (n - 1) * targetGap) / n;
+      if (rawBarWidth >= config.minBarWidthMm) {
+        barWidthMm = Math.min(25, rawBarWidth);
+        if (n > 1) {
+          gapMm = (availW - n * barWidthMm) / (n - 1);
+        }
+      } else {
+        barWidthMm = Math.max(1, rawBarWidth);
+        gapMm = n > 1 ? Math.max(0.5, (availW - n * barWidthMm) / (n - 1)) : 0;
+      }
 
-      elements.push({
-        id: `bar-${index}`,
-        kind: "bar",
-        boundsMm: {
+      if (barWidthMm < config.minBarWidthMm) {
+        compileIssues.push({
+          id: "bar-width-below-min",
+          kind: "data-data",
+          message: `Bar width (${barWidthMm.toFixed(2)} mm) is below BANA minimum (${config.minBarWidthMm} mm).`,
+          positionMm: {
+            xMm: baseStartX + barWidthMm / 2,
+            yMm: preliminaryBounds.originYMm,
+            zMm: config.plateThicknessMm + config.dataReliefHeightMm,
+          },
+          measuredGapMm: barWidthMm,
+          requiredGapMm: config.minBarWidthMm,
+          elementIds: ["bar-0"],
+        });
+      }
+
+      if (n > 1 && gapMm < config.minTactileGapMm) {
+        compileIssues.push({
+          id: "bar-gap-below-min",
+          kind: "data-data",
+          message: `Bar gap (${gapMm.toFixed(2)} mm) is below minimum tactile gap (${config.minTactileGapMm} mm).`,
+          positionMm: {
+            xMm: baseStartX + barWidthMm + gapMm / 2,
+            yMm: preliminaryBounds.originYMm,
+            zMm: config.plateThicknessMm + config.dataReliefHeightMm,
+          },
+          measuredGapMm: gapMm,
+          requiredGapMm: config.minTactileGapMm,
+          elementIds: ["bar-0", "bar-1"],
+        });
+      }
+    }
+
+    const barCentersX: number[] = [];
+    for (let i = 0; i < n; i++) {
+      barCentersX.push(baseStartX + i * (barWidthMm + gapMm) + barWidthMm / 2);
+    }
+
+    yTickPositionsMm = yTickPositionsFor(preliminaryBounds.originYMm, preliminaryBounds.maxYMm);
+    const built = buildPlate(config, {
+      xMm: barCentersX,
+      yMm: yTickPositionsMm,
+      titleLineCount: Math.max(1, emittedTitleLines.length),
+      hasXAxisLabel,
+      hasYAxisLabel,
+      yTickLabelMaxWidthMm,
+    });
+    group = built.group;
+    plotBounds = built.plotBounds;
+    elements.push(...built.structuralElements);
+
+    const maxY = yScaleMax > 0 ? yScaleMax : 1;
+    const maxBarHeight = Math.max(1, plotBounds.heightMm - config.axisWidthMm / 2);
+
+    points.forEach((point, index) => {
+      const xMin = baseStartX + index * (barWidthMm + gapMm);
+      const yMin = plotBounds.originYMm + config.axisWidthMm / 2;
+
+      if (point.y < 0) {
+        compileIssues.push({
+          id: `negative-bar-${index}`,
+          kind: "out-of-bounds",
+          message: `Negative bar value (${point.y}) at index ${index} is not supported in MVP.`,
+          positionMm: {
+            xMm: barCentersX[index],
+            yMm: plotBounds.originYMm,
+            zMm: config.plateThicknessMm,
+          },
+          measuredGapMm: point.y,
+          requiredGapMm: 0,
+          elementIds: [`bar-${index}`],
+        });
+      } else if (point.y > 0) {
+        const barHeightMm = Math.max(0.5, (point.y / maxY) * maxBarHeight);
+        const barMesh = createRaisedBoxMesh(
+          `bar-${index}`,
+          xMin,
+          yMin,
+          barWidthMm,
+          barHeightMm,
+          config.dataReliefHeightMm,
+          config,
+          dataMaterial,
+        );
+        group.add(barMesh);
+
+        const boundsMm = {
           minX: xMin,
           minY: yMin,
           maxX: xMin + barWidthMm,
           maxY: yMin + barHeightMm,
+        };
+        elements.push({
+          id: `bar-${index}`,
+          kind: "bar",
+          boundsMm,
+          shape: { type: "rect", ...boundsMm },
+        });
+      }
+
+      const labelText = point.label ?? String(point.x);
+      const { cells } = textToBraille(labelText);
+      const labelSpanMm = measureBrailleSpanMm(cells.length, config);
+
+      if (labelSpanMm > config.plateWidthMm - 2 * config.marginMm) {
+        compileIssues.push({
+          id: `label-out-of-bounds-${index}`,
+          kind: "out-of-bounds",
+          message: `Braille label "${labelText}" exceeds plate width.`,
+          positionMm: {
+            xMm: barCentersX[index],
+            yMm: plotBounds.originYMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm,
+            zMm: config.plateThicknessMm + config.brailleDotHeightMm,
+          },
+          measuredGapMm: config.plateWidthMm - 2 * config.marginMm - labelSpanMm,
+          requiredGapMm: 0,
+          elementIds: [`braille-label-${index}`],
+        });
+        return;
+      }
+
+      const labelLeftEdge = Math.max(
+        config.marginMm,
+        Math.min(
+          config.plateWidthMm - config.marginMm - labelSpanMm,
+          barCentersX[index] - labelSpanMm / 2,
+        ),
+      );
+      const labelOriginX = labelLeftEdge + dotRadius;
+      const labelOriginY =
+        plotBounds.originYMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm - dotRadius;
+
+      const labelBounds = addBrailleText(
+        group,
+        `braille-label-${index}`,
+        "braille-label",
+        labelText,
+        { xMm: labelOriginX, yMm: labelOriginY },
+        config,
+        dotGeometry,
+        brailleMaterial,
+      );
+      if (labelBounds) {
+        elements.push(labelBounds);
+        labelElements.push(labelBounds);
+      }
+    });
+  } else if (data.chartType === "line") {
+    // Use tactileLineWidthMm / tactileLineHeightMm for raised curve relief.
+    const halfWidth = config.tactileLineWidthMm / 2;
+    const startX = baseStartX + halfWidth;
+    const endX = Math.max(startX + 1, preliminaryBounds.maxXMm - halfWidth);
+
+    const xTickValues = computeNiceTicks(
+      points.length > 0 ? Math.min(...points.map((p) => p.x)) : 0,
+      points.length > 0 ? Math.max(...points.map((p) => p.x)) : 1,
+    );
+    const xScaleMin = xTickValues[0];
+    const xScaleMax = xTickValues[xTickValues.length - 1];
+    const xSpan = xScaleMax - xScaleMin;
+    const xTicks = xTickValues.map((v) =>
+      xSpan > 0 ? startX + ((v - xScaleMin) / xSpan) * (endX - startX) : (startX + endX) / 2,
+    );
+
+    const startY =
+      preliminaryBounds.originYMm + config.tickLengthMm / 2 + config.minTactileGapMm + halfWidth;
+    const endY = Math.max(startY + 1, preliminaryBounds.maxYMm - halfWidth);
+    yTickPositionsMm = yTickPositionsFor(startY, endY);
+
+    const built = buildPlate(config, {
+      xMm: xTicks,
+      yMm: yTickPositionsMm,
+      titleLineCount: Math.max(1, emittedTitleLines.length),
+      hasXAxisLabel,
+      hasYAxisLabel,
+      yTickLabelMaxWidthMm,
+    });
+    group = built.group;
+    plotBounds = built.plotBounds;
+    elements.push(...built.structuralElements);
+
+    const ySpan = yScaleMax - yScaleMin;
+    const scaled = points.map((p) => ({
+      xMm: xSpan > 0 ? startX + ((p.x - xScaleMin) / xSpan) * (endX - startX) : (startX + endX) / 2,
+      yMm: ySpan > 0 ? startY + ((p.y - yScaleMin) / ySpan) * (endY - startY) : (startY + endY) / 2,
+    }));
+
+    const jointGeometry = createClosedCylinderGeometry(
+      halfWidth,
+      config.tactileLineHeightMm,
+      config.embedMm,
+      12,
+    );
+    const totalHeight = config.embedMm + config.tactileLineHeightMm;
+    const centerZ = config.plateThicknessMm - config.embedMm + totalHeight / 2;
+
+    if (scaled.length === 1) {
+      const pt = scaled[0];
+      const ptMesh = new THREE.Mesh(jointGeometry, dataMaterial);
+      ptMesh.name = "line-point-0";
+      ptMesh.position.set(pt.xMm, pt.yMm, config.plateThicknessMm);
+      group.add(ptMesh);
+      elements.push({
+        id: "line-point-0",
+        kind: "scatter-point",
+        boundsMm: {
+          minX: pt.xMm - halfWidth,
+          minY: pt.yMm - halfWidth,
+          maxX: pt.xMm + halfWidth,
+          maxY: pt.yMm + halfWidth,
+        },
+        shape: {
+          type: "circle",
+          cx: pt.xMm,
+          cy: pt.yMm,
+          radiusMm: halfWidth,
+        },
+      });
+    } else {
+      scaled.forEach((pt, idx) => {
+        const joint = new THREE.Mesh(jointGeometry, dataMaterial);
+        joint.name = `line-joint-${idx}`;
+        joint.position.set(pt.xMm, pt.yMm, config.plateThicknessMm);
+        group.add(joint);
+      });
+    }
+
+    for (let i = 0; i < scaled.length - 1; i++) {
+      const a = scaled[i];
+      const b = scaled[i + 1];
+      const dx = b.xMm - a.xMm;
+      const dy = b.yMm - a.yMm;
+      const len = Math.hypot(dx, dy);
+
+      if (len > 1e-6) {
+        const segGeo = new THREE.BoxGeometry(len, config.tactileLineWidthMm, totalHeight);
+        const segMesh = new THREE.Mesh(segGeo, dataMaterial);
+        segMesh.name = `line-segment-${i}`;
+        segMesh.position.set((a.xMm + b.xMm) / 2, (a.yMm + b.yMm) / 2, centerZ);
+        segMesh.rotation.z = Math.atan2(dy, dx);
+        group.add(segMesh);
+      }
+
+      elements.push({
+        id: `line-segment-${i}`,
+        kind: "line-segment",
+        groupId: "line-series-0",
+        boundsMm: {
+          minX: Math.min(a.xMm, b.xMm) - halfWidth,
+          minY: Math.min(a.yMm, b.yMm) - halfWidth,
+          maxX: Math.max(a.xMm, b.xMm) + halfWidth,
+          maxY: Math.max(a.yMm, b.yMm) + halfWidth,
+        },
+        shape: {
+          type: "capsule",
+          ax: a.xMm,
+          ay: a.yMm,
+          bx: b.xMm,
+          by: b.yMm,
+          radiusMm: halfWidth,
         },
       });
     }
 
-    const labelText = point.label ?? String(point.x);
-    const { cells } = textToBraille(labelText);
-    const labelSpanMm = measureBrailleSpanMm(cells.length, config);
+    // Numeric X-tick Braille labels.
+    xTickValues.forEach((val, idx) => {
+      const labelText = formatTickValue(val);
+      const spanMm = measureBrailleSpanMm(textToBraille(labelText).cells.length, config);
+      const leftEdge = Math.max(
+        config.marginMm,
+        Math.min(config.plateWidthMm - config.marginMm - spanMm, xTicks[idx] - spanMm / 2),
+      );
+      const labelBounds = addBrailleText(
+        group,
+        `braille-x-tick-${idx}`,
+        "braille-label",
+        labelText,
+        {
+          xMm: leftEdge + dotRadius,
+          yMm:
+            plotBounds.originYMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm - dotRadius,
+        },
+        config,
+        dotGeometry,
+        brailleMaterial,
+      );
+      if (labelBounds) {
+        elements.push(labelBounds);
+        labelElements.push(labelBounds);
+      }
+    });
+  } else {
+    // scatter
+    const radius = config.pointDiameterMm / 2;
+    const startX = baseStartX + radius;
+    const endX = Math.max(startX + 1, preliminaryBounds.maxXMm - radius);
 
-    if (labelSpanMm > config.plateWidthMm - 2 * config.marginMm) {
+    const xTickValues = computeNiceTicks(
+      points.length > 0 ? Math.min(...points.map((p) => p.x)) : 0,
+      points.length > 0 ? Math.max(...points.map((p) => p.x)) : 1,
+    );
+    const xScaleMin = xTickValues[0];
+    const xScaleMax = xTickValues[xTickValues.length - 1];
+    const xSpan = xScaleMax - xScaleMin;
+    const xTicks = xTickValues.map((v) =>
+      xSpan > 0 ? startX + ((v - xScaleMin) / xSpan) * (endX - startX) : (startX + endX) / 2,
+    );
+
+    const startY =
+      preliminaryBounds.originYMm + config.tickLengthMm / 2 + config.minTactileGapMm + radius;
+    const endY = Math.max(startY + 1, preliminaryBounds.maxYMm - radius);
+    yTickPositionsMm = yTickPositionsFor(startY, endY);
+
+    const built = buildPlate(config, {
+      xMm: xTicks,
+      yMm: yTickPositionsMm,
+      titleLineCount: Math.max(1, emittedTitleLines.length),
+      hasXAxisLabel,
+      hasYAxisLabel,
+      yTickLabelMaxWidthMm,
+    });
+    group = built.group;
+    plotBounds = built.plotBounds;
+    elements.push(...built.structuralElements);
+
+    const ySpan = yScaleMax - yScaleMin;
+    const scaled = points.map((p) => ({
+      xMm: xSpan > 0 ? startX + ((p.x - xScaleMin) / xSpan) * (endX - startX) : (startX + endX) / 2,
+      yMm: ySpan > 0 ? startY + ((p.y - yScaleMin) / ySpan) * (endY - startY) : (startY + endY) / 2,
+    }));
+
+    const pointGeometry = createClosedCylinderGeometry(
+      radius,
+      config.dataReliefHeightMm,
+      config.embedMm,
+      12,
+    );
+
+    scaled.forEach((pt, idx) => {
+      const mesh = new THREE.Mesh(pointGeometry, dataMaterial);
+      mesh.name = `scatter-point-${idx}`;
+      mesh.position.set(pt.xMm, pt.yMm, config.plateThicknessMm);
+      group.add(mesh);
+
+      elements.push({
+        id: `scatter-point-${idx}`,
+        kind: "scatter-point",
+        boundsMm: {
+          minX: pt.xMm - radius,
+          minY: pt.yMm - radius,
+          maxX: pt.xMm + radius,
+          maxY: pt.yMm + radius,
+        },
+        shape: {
+          type: "circle",
+          cx: pt.xMm,
+          cy: pt.yMm,
+          radiusMm: radius,
+        },
+      });
+    });
+
+    // Numeric X-tick Braille labels.
+    xTickValues.forEach((val, idx) => {
+      const labelText = formatTickValue(val);
+      const spanMm = measureBrailleSpanMm(textToBraille(labelText).cells.length, config);
+      const leftEdge = Math.max(
+        config.marginMm,
+        Math.min(config.plateWidthMm - config.marginMm - spanMm, xTicks[idx] - spanMm / 2),
+      );
+      const labelBounds = addBrailleText(
+        group,
+        `braille-x-tick-${idx}`,
+        "braille-label",
+        labelText,
+        {
+          xMm: leftEdge + dotRadius,
+          yMm:
+            plotBounds.originYMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm - dotRadius,
+        },
+        config,
+        dotGeometry,
+        brailleMaterial,
+      );
+      if (labelBounds) {
+        elements.push(labelBounds);
+        labelElements.push(labelBounds);
+      }
+    });
+  }
+
+  // Y-axis tick Braille labels (all chart types: right-aligned toward each Y-tick, 3 mm dot-edge clearance).
+  const yTickRightEdgeMm =
+    plotBounds.originXMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm;
+  const yTickLabelElements: TactileElementBounds[] = [];
+  yTickStrings.forEach((text, idx) => {
+    const spanMm = measureBrailleSpanMm(textToBraille(text).cells.length, config);
+    const leftEdge = yTickRightEdgeMm - spanMm;
+    const tickY = yTickPositionsMm[idx];
+    if (leftEdge < config.marginMm - 1e-6) {
       compileIssues.push({
-        id: `label-out-of-bounds-${index}`,
+        id: `y-tick-out-of-bounds-${idx}`,
         kind: "out-of-bounds",
-        message: `Braille label "${labelText}" exceeds plate width.`,
+        message: `Y-axis tick label "${text}" exceeds left plate margin.`,
         positionMm: {
-          xMm: barCentersX[index],
-          yMm: plotBounds.originYMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm,
+          xMm: config.marginMm,
+          yMm: tickY,
           zMm: config.plateThicknessMm + config.brailleDotHeightMm,
         },
-        measuredGapMm: config.plateWidthMm - 2 * config.marginMm - labelSpanMm,
+        measuredGapMm: leftEdge - config.marginMm,
         requiredGapMm: 0,
-        elementIds: [`braille-label-${index}`],
+        elementIds: [`braille-y-tick-${idx}`],
       });
       return;
     }
 
-    // B1: Offset labelY by dotRadius so the top EDGE of dots 1/4 clears X-tick by minBrailleClearanceMm.
-    const labelLeftEdge = Math.max(
-      config.marginMm,
-      Math.min(
-        config.plateWidthMm - config.marginMm - labelSpanMm,
-        barCentersX[index] - labelSpanMm / 2,
-      ),
-    );
-    const labelOriginX = labelLeftEdge + dotRadius;
-    const labelOriginY =
-      plotBounds.originYMm - config.tickLengthMm / 2 - config.minBrailleClearanceMm - dotRadius;
-
-    const labelBounds = addBrailleText(
+    const yLabelBounds = addBrailleText(
       group,
-      `braille-label-${index}`,
+      `braille-y-tick-${idx}`,
       "braille-label",
-      labelText,
-      { xMm: labelOriginX, yMm: labelOriginY },
+      text,
+      {
+        xMm: Math.max(config.marginMm, leftEdge) + dotRadius,
+        yMm: tickY + config.brailleDotSpacingMm,
+      },
       config,
       dotGeometry,
       brailleMaterial,
     );
-    if (labelBounds) {
-      elements.push(labelBounds);
-      labelElements.push(labelBounds);
+    if (yLabelBounds) {
+      elements.push(yLabelBounds);
+      yTickLabelElements.push(yLabelBounds);
     }
   });
+
+  for (let i = 0; i < yTickLabelElements.length - 1; i++) {
+    const lower = yTickLabelElements[i];
+    const upper = yTickLabelElements[i + 1];
+    const verticalGap = upper.boundsMm.minY - lower.boundsMm.maxY;
+    if (verticalGap < 0) {
+      compileIssues.push({
+        id: `y-tick-overlap-${i}-${i + 1}`,
+        kind: "data-braille",
+        message: `Y-tick labels ${lower.id} and ${upper.id} overlap vertically.`,
+        positionMm: {
+          xMm: yTickRightEdgeMm,
+          yMm: (lower.boundsMm.maxY + upper.boundsMm.minY) / 2,
+          zMm: config.plateThicknessMm + config.brailleDotHeightMm,
+        },
+        measuredGapMm: verticalGap,
+        requiredGapMm: 0,
+        elementIds: [lower.id, upper.id],
+      });
+    }
+  }
 
   // S2: Detect overlapping category Braille labels without truncating.
   for (let i = 0; i < labelElements.length; i++) {
@@ -508,6 +999,95 @@ export function compileChart(
       elements.push(titleBounds);
     }
   });
+
+  if (hasXAxisLabel) {
+    const xLabelSpan = measureBrailleSpanMm(textToBraille(data.xAxisLabel).cells.length, config);
+    if (plotBounds.xAxisLabelOriginMm.xMm - dotRadius + xLabelSpan <= config.plateWidthMm - config.marginMm) {
+      const xBounds = addBrailleText(
+        group,
+        "braille-x-axis",
+        "braille-label",
+        data.xAxisLabel,
+        plotBounds.xAxisLabelOriginMm,
+        config,
+        dotGeometry,
+        brailleMaterial,
+      );
+      if (xBounds) elements.push(xBounds);
+    } else {
+      compileIssues.push({
+        id: "x-axis-label-out-of-bounds",
+        kind: "out-of-bounds",
+        message: "Braille X-axis label exceeds plate width.",
+        positionMm: {
+          xMm: plotBounds.xAxisLabelOriginMm.xMm,
+          yMm: plotBounds.xAxisLabelOriginMm.yMm,
+          zMm: config.plateThicknessMm + config.brailleDotHeightMm,
+        },
+        measuredGapMm:
+          config.plateWidthMm - config.marginMm - (plotBounds.xAxisLabelOriginMm.xMm - dotRadius + xLabelSpan),
+        requiredGapMm: 0,
+        elementIds: ["braille-x-axis"],
+      });
+    }
+  }
+
+  if (hasYAxisLabel) {
+    const yLabelSpan = measureBrailleSpanMm(textToBraille(data.yAxisLabel).cells.length, config);
+    if (
+      plotBounds.yAxisLabelOriginMm.xMm - dotRadius + yLabelSpan <=
+      config.plateWidthMm - config.marginMm - config.cornerNotchMm
+    ) {
+      const yBounds = addBrailleText(
+        group,
+        "braille-y-axis",
+        "braille-label",
+        data.yAxisLabel,
+        plotBounds.yAxisLabelOriginMm,
+        config,
+        dotGeometry,
+        brailleMaterial,
+      );
+      if (yBounds) elements.push(yBounds);
+    } else {
+      compileIssues.push({
+        id: "y-axis-label-out-of-bounds",
+        kind: "out-of-bounds",
+        message: "Braille Y-axis label exceeds plate width.",
+        positionMm: {
+          xMm: plotBounds.yAxisLabelOriginMm.xMm,
+          yMm: plotBounds.yAxisLabelOriginMm.yMm,
+          zMm: config.plateThicknessMm + config.brailleDotHeightMm,
+        },
+        measuredGapMm:
+          config.plateWidthMm -
+          config.marginMm -
+          config.cornerNotchMm -
+          (plotBounds.yAxisLabelOriginMm.xMm - dotRadius + yLabelSpan),
+        requiredGapMm: 0,
+        elementIds: ["braille-y-axis"],
+      });
+    }
+  }
+
+  const hasDataElement = elements.some(
+    (el) => el.kind === "bar" || el.kind === "line-segment" || el.kind === "scatter-point",
+  );
+  if (!hasDataElement) {
+    compileIssues.push({
+      id: "no-plottable-data",
+      kind: "out-of-bounds",
+      message: "No plottable data elements were generated.",
+      positionMm: {
+        xMm: plotBounds.originXMm + plotBounds.widthMm / 2,
+        yMm: plotBounds.originYMm + plotBounds.heightMm / 2,
+        zMm: config.plateThicknessMm,
+      },
+      measuredGapMm: 0,
+      requiredGapMm: 0,
+      elementIds: ["axis-x"],
+    });
+  }
 
   return {
     group,

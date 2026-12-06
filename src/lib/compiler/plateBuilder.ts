@@ -11,38 +11,101 @@ export interface PlotBoundsMm {
   widthMm: number;
   heightMm: number;
   titleOriginMm: { xMm: number; yMm: number };
+  xAxisLabelOriginMm: { xMm: number; yMm: number };
+  yAxisLabelOriginMm: { xMm: number; yMm: number };
+}
+
+export interface StructuralElementBounds {
+  id: string;
+  kind: "axis" | "tick";
+  boundsMm: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  };
+  shape: {
+    type: "rect";
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  };
 }
 
 export interface PlateBuildResult {
   group: THREE.Group;
   plotBounds: PlotBoundsMm;
+  structuralElements: StructuralElementBounds[];
+}
+
+export interface PlateLayoutOptions {
+  xMm?: number[];
+  yMm?: number[];
+  titleLineCount?: number;
+  hasXAxisLabel?: boolean;
+  hasYAxisLabel?: boolean;
+  yTickLabelMaxWidthMm?: number;
 }
 
 /**
  * Computes the usable 2D chart plotting region inside the tactile plate,
- * reserving bottom/left space for tick marks + Braille labels and top space
- * for the Braille title + top-right orientation chamfer.
+ * reserving bottom/left space for tick marks + category/tick + xAxis Braille labels
+ * and top space for Braille title + yAxis label + top-right orientation chamfer.
  */
 export function getPlotBounds(
   config: PlateConfig = DEFAULT_PLATE_CONFIG,
-  titleLineCount = 1,
+  options?: {
+    titleLineCount?: number;
+    hasXAxisLabel?: boolean;
+    hasYAxisLabel?: boolean;
+    yTickLabelMaxWidthMm?: number;
+  },
 ): PlotBoundsMm {
   const halfTick = config.tickLengthMm / 2;
   const dotRadius = config.brailleDotBaseDiameterMm / 2;
   const brailleCellHeight = config.brailleDotSpacingMm * 2;
-  const labelBand = halfTick + config.minBrailleClearanceMm + brailleCellHeight + 2 * dotRadius;
-  const effectiveTitleLines = Math.max(1, titleLineCount);
+  const fullBrailleHeight = brailleCellHeight + 2 * dotRadius;
+  const effectiveTitleLines = Math.max(1, options?.titleLineCount ?? 1);
+  const hasXAxisLabel = options?.hasXAxisLabel ?? false;
+  const hasYAxisLabel = options?.hasYAxisLabel ?? false;
+  const yTickLabelMaxWidthMm = options?.yTickLabelMaxWidthMm ?? 0;
 
-  const originXMm = config.marginMm + halfTick + config.minBrailleClearanceMm + 8;
-  const originYMm = config.marginMm + labelBand + 2;
+  const categoryBand = halfTick + config.minBrailleClearanceMm + fullBrailleHeight;
+  const xLabelBand = hasXAxisLabel ? config.minBrailleClearanceMm + fullBrailleHeight : 0;
+
+  const originXMm = Math.max(
+    config.marginMm + halfTick + config.minBrailleClearanceMm + 8,
+    config.marginMm + yTickLabelMaxWidthMm + config.minBrailleClearanceMm + halfTick,
+  );
+  const originYMm = config.marginMm + categoryBand + xLabelBand + 2;
   const maxXMm = config.plateWidthMm - config.marginMm - config.cornerNotchMm;
+
   const titleOriginYMm = config.plateDepthMm - config.marginMm - dotRadius;
   const titleBottomEdgeMm =
     titleOriginYMm -
     (effectiveTitleLines - 1) * config.brailleLineSpacingMm -
     brailleCellHeight -
     dotRadius;
-  const maxYMm = titleBottomEdgeMm - config.minBrailleClearanceMm - config.axisWidthMm / 2;
+
+  const yAxisLabelOriginYMm =
+    titleBottomEdgeMm - config.minBrailleClearanceMm - dotRadius;
+  const topBrailleBottomEdgeMm = hasYAxisLabel
+    ? yAxisLabelOriginYMm - brailleCellHeight - dotRadius
+    : titleBottomEdgeMm;
+
+  const maxYMm =
+    topBrailleBottomEdgeMm -
+    config.minBrailleClearanceMm -
+    Math.max(config.axisWidthMm / 2, config.brailleDotSpacingMm + dotRadius);
+
+  const xAxisLabelOriginYMm =
+    originYMm -
+    halfTick -
+    config.minBrailleClearanceMm -
+    fullBrailleHeight -
+    config.minBrailleClearanceMm -
+    dotRadius;
 
   return {
     originXMm,
@@ -54,6 +117,14 @@ export function getPlotBounds(
     titleOriginMm: {
       xMm: config.marginMm + dotRadius,
       yMm: titleOriginYMm,
+    },
+    xAxisLabelOriginMm: {
+      xMm: originXMm,
+      yMm: xAxisLabelOriginYMm,
+    },
+    yAxisLabelOriginMm: {
+      xMm: config.marginMm + dotRadius,
+      yMm: yAxisLabelOriginYMm,
     },
   };
 }
@@ -92,7 +163,7 @@ export function createRaisedBoxMesh(
  */
 export function buildPlate(
   config: PlateConfig = DEFAULT_PLATE_CONFIG,
-  tickPositions?: { xMm?: number[]; yMm?: number[]; titleLineCount?: number },
+  options?: PlateLayoutOptions,
 ): PlateBuildResult {
   const group = new THREE.Group();
   group.name = "tactile-plate";
@@ -130,71 +201,80 @@ export function buildPlate(
   baseMesh.name = "baseplate";
   group.add(baseMesh);
 
-  const plotBounds = getPlotBounds(config, tickPositions?.titleLineCount ?? 1);
+  const plotBounds = getPlotBounds(config, {
+    titleLineCount: options?.titleLineCount ?? 1,
+    hasXAxisLabel: options?.hasXAxisLabel,
+    hasYAxisLabel: options?.hasYAxisLabel,
+    yTickLabelMaxWidthMm: options?.yTickLabelMaxWidthMm,
+  });
   const halfAxis = config.axisWidthMm / 2;
+  const structuralElements: StructuralElementBounds[] = [];
+
+  const addStructuralBox = (
+    id: string,
+    kind: "axis" | "tick",
+    xMin: number,
+    yMin: number,
+    width: number,
+    depth: number,
+  ) => {
+    group.add(
+      createRaisedBoxMesh(id, xMin, yMin, width, depth, config.axisHeightMm, config, axisMaterial),
+    );
+    const bounds = { minX: xMin, minY: yMin, maxX: xMin + width, maxY: yMin + depth };
+    structuralElements.push({
+      id,
+      kind,
+      boundsMm: bounds,
+      shape: { type: "rect", ...bounds },
+    });
+  };
 
   // X-axis (horizontal) and Y-axis (vertical) joined cleanly at origin.
-  group.add(
-    createRaisedBoxMesh(
-      "axis-x",
-      plotBounds.originXMm - halfAxis,
-      plotBounds.originYMm - halfAxis,
-      plotBounds.widthMm + halfAxis,
-      config.axisWidthMm,
-      config.axisHeightMm,
-      config,
-      axisMaterial,
-    ),
+  addStructuralBox(
+    "axis-x",
+    "axis",
+    plotBounds.originXMm - halfAxis,
+    plotBounds.originYMm - halfAxis,
+    plotBounds.widthMm + halfAxis,
+    config.axisWidthMm,
   );
-
-  group.add(
-    createRaisedBoxMesh(
-      "axis-y",
-      plotBounds.originXMm - halfAxis,
-      plotBounds.originYMm - halfAxis,
-      config.axisWidthMm,
-      plotBounds.heightMm + halfAxis,
-      config.axisHeightMm,
-      config,
-      axisMaterial,
-    ),
+  addStructuralBox(
+    "axis-y",
+    "axis",
+    plotBounds.originXMm - halfAxis,
+    plotBounds.originYMm - halfAxis,
+    config.axisWidthMm,
+    plotBounds.heightMm + halfAxis,
   );
 
   const halfTick = config.tickLengthMm / 2;
-  const xTicks = tickPositions?.xMm ?? [];
+  const xTicks = options?.xMm ?? [];
   xTicks.forEach((xMm, index) => {
-    group.add(
-      createRaisedBoxMesh(
-        `tick-x-${index}`,
-        xMm - halfAxis,
-        plotBounds.originYMm - halfTick,
-        config.axisWidthMm,
-        config.tickLengthMm,
-        config.axisHeightMm,
-        config,
-        axisMaterial,
-      ),
+    addStructuralBox(
+      `tick-x-${index}`,
+      "tick",
+      xMm - halfAxis,
+      plotBounds.originYMm - halfTick,
+      config.axisWidthMm,
+      config.tickLengthMm,
     );
   });
 
   const defaultYTicks = [0.25, 0.5, 0.75, 1.0].map(
     (frac) => plotBounds.originYMm + frac * plotBounds.heightMm,
   );
-  const yTicks = tickPositions?.yMm ?? defaultYTicks;
+  const yTicks = options?.yMm ?? defaultYTicks;
   yTicks.forEach((yMm, index) => {
-    group.add(
-      createRaisedBoxMesh(
-        `tick-y-${index}`,
-        plotBounds.originXMm - halfTick,
-        yMm - halfAxis,
-        config.tickLengthMm,
-        config.axisWidthMm,
-        config.axisHeightMm,
-        config,
-        axisMaterial,
-      ),
+    addStructuralBox(
+      `tick-y-${index}`,
+      "tick",
+      plotBounds.originXMm - halfTick,
+      yMm - halfAxis,
+      config.tickLengthMm,
+      config.axisWidthMm,
     );
   });
 
-  return { group, plotBounds };
+  return { group, plotBounds, structuralElements };
 }
