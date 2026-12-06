@@ -71,6 +71,27 @@ test("50% percent sign", () => {
   ]);
 });
 
+test("1,000 keeps numeric mode through the comma", () => {
+  assert.deepEqual(textToBraille("1,000").cells, [
+    [3, 4, 5, 6],
+    [1],
+    [2],
+    [2, 4, 5],
+    [2, 4, 5],
+    [2, 4, 5],
+  ]);
+});
+
+test("12A omits the grade 1 indicator before a capital", () => {
+  assert.deepEqual(textToBraille("12A").cells, [
+    [3, 4, 5, 6],
+    [1],
+    [1, 2],
+    [6],
+    [1],
+  ]);
+});
+
 test("unsupported character is reported, not thrown", () => {
   assert.deepEqual(textToBraille("€"), { cells: [], unsupported: ["€"] });
 });

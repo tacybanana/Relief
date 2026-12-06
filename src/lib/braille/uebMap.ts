@@ -65,6 +65,7 @@ const SYMBOLS: Record<string, BrailleCell[]> = {
 };
 
 const DECIMAL: BrailleCell = [2, 5, 6];
+const COMMA: BrailleCell = [2];
 
 function isDigit(ch: string): boolean {
   return ch >= "0" && ch <= "9";
@@ -95,6 +96,13 @@ export function textToBraille(text: string): {
       continue;
     }
 
+    // A comma between digits also continues numeric mode, so no second numeric
+    // indicator is emitted for e.g. 1,000 (UEB Rulebook 6.2.1, 6.3.1).
+    if (ch === "," && inNumber && isDigit(text[i + 1])) {
+      cells.push(COMMA);
+      continue;
+    }
+
     if (isDigit(ch)) {
       if (!inNumber) {
         cells.push(NUMERIC);
@@ -106,7 +114,11 @@ export function textToBraille(text: string): {
 
     if (isLetter(ch)) {
       const lower = ch.toLowerCase();
-      if (inNumber && "abcdefghij".includes(lower)) {
+      // Grade 1 indicator only precedes a lowercase a-j after a digit, period
+      // or comma. An uppercase letter's capital indicator (dot 6) already ends
+      // numeric mode, so no grade 1 indicator is used (UEB Rulebook 6.5.2;
+      // e.g. 3B -> ⠼⠉⠠⠃).
+      if (inNumber && ch === lower && "abcdefghij".includes(lower)) {
         cells.push(GRADE_1);
       }
       inNumber = false;
