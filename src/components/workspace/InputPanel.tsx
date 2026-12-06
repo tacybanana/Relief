@@ -3,6 +3,7 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { AlertCircle, FileSpreadsheet, ImageUp, Loader2, Plus, Trash2 } from "lucide-react";
 import { WORKSPACE_SAMPLES, type SampleFixture } from "@/data/samples";
+import { commitNumericInput, parseLiveNumericInput } from "@/lib/utils/parseNumericInput";
 import type { ChartSemanticData } from "@/types/tactile";
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -10,6 +11,7 @@ const ALLOWED_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 interface InputPanelProps {
   chartData: ChartSemanticData;
+  dataRevision: number;
   activeSampleId: string | null;
   extractionTimeMs: number | null;
   onSelectSample: (sample: SampleFixture) => void;
@@ -17,8 +19,16 @@ interface InputPanelProps {
   onChangeChartData: (next: ChartSemanticData) => void;
 }
 
+function formatEditableNumber(value: number): string {
+  return value.toLocaleString("en-US", {
+    useGrouping: false,
+    maximumFractionDigits: 4,
+  });
+}
+
 export function InputPanel({
   chartData,
+  dataRevision,
   activeSampleId,
   extractionTimeMs,
   onSelectSample,
@@ -30,6 +40,9 @@ export function InputPanel({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  const cellKey = (rowIdx: number, field: "x" | "y") => `${dataRevision}:${rowIdx}:${field}`;
 
   const handleImageFile = async (file: File) => {
     setUploadError(null);
@@ -40,7 +53,7 @@ export function InputPanel({
     }
     if (file.size > MAX_IMAGE_BYTES) {
       setUploadError(
-        `File is ${(file.size / (1024 * 1024)).toFixed(2)} MB; max allowed is 4.00 MB.`,
+        `File is ${file.size.toLocaleString("en-US")} bytes; max allowed is ${MAX_IMAGE_BYTES.toLocaleString("en-US")} bytes (4 MB).`,
       );
       return;
     }
@@ -90,21 +103,43 @@ export function InputPanel({
     }
   };
 
-  const updatePoint = (
-    index: number,
-    field: "label" | "x" | "y",
-    rawValue: string,
-  ) => {
-    const nextPoints = chartData.dataPoints.map((pt, idx) => {
-      if (idx !== index) return pt;
-      if (field === "label") {
-        return { ...pt, label: rawValue };
-      }
-      const parsed = Number(rawValue);
-      if (!Number.isFinite(parsed)) return pt;
-      return { ...pt, [field]: parsed };
-    });
+  const updateLabel = (index: number, rawValue: string) => {
+    const nextPoints = chartData.dataPoints.map((pt, idx) =>
+      idx === index ? { ...pt, label: rawValue } : pt,
+    );
     onChangeChartData({ ...chartData, dataPoints: nextPoints });
+  };
+
+  const handleNumericChange = (index: number, field: "x" | "y", rawValue: string) => {
+    const key = cellKey(index, field);
+    setDrafts((prev) => ({ ...prev, [key]: rawValue }));
+    const parsed = parseLiveNumericInput(rawValue);
+    if (parsed !== null) {
+      const nextPoints = chartData.dataPoints.map((pt, idx) =>
+        idx === index ? { ...pt, [field]: parsed } : pt,
+      );
+      onChangeChartData({ ...chartData, dataPoints: nextPoints });
+    }
+  };
+
+  const handleNumericBlur = (index: number, field: "x" | "y") => {
+    const key = cellKey(index, field);
+    const raw = drafts[key];
+    if (raw === undefined) return;
+
+    const committed = commitNumericInput(raw);
+    if (committed !== null) {
+      const nextPoints = chartData.dataPoints.map((pt, idx) =>
+        idx === index ? { ...pt, [field]: committed } : pt,
+      );
+      onChangeChartData({ ...chartData, dataPoints: nextPoints });
+    }
+
+    setDrafts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   };
 
   const addRow = () => {
@@ -126,6 +161,7 @@ export function InputPanel({
   };
 
   const removeRow = (index: number) => {
+    setDrafts({});
     onChangeChartData({
       ...chartData,
       dataPoints: chartData.dataPoints.filter((_, idx) => idx !== index),
@@ -135,7 +171,7 @@ export function InputPanel({
   return (
     <aside
       aria-label="Chart input and data editor"
-      className="flex h-full flex-col gap-4 overflow-y-auto border-b border-border bg-card p-3 lg:border-r lg:border-b-0"
+      className="flex flex-col gap-4 border-b border-border bg-card p-3 lg:h-full lg:overflow-y-auto lg:border-r lg:border-b-0"
     >
       {/* Image Dropzone */}
       <section aria-labelledby="upload-heading" className="flex flex-col gap-2">
@@ -145,7 +181,7 @@ export function InputPanel({
           </h2>
           {extractionTimeMs !== null && (
             <span className="font-mono text-[11px] text-slate-800">
-              {extractionTimeMs} ms
+              {extractionTimeMs.toLocaleString("en-US")} ms
             </span>
           )}
         </div>
@@ -176,6 +212,7 @@ export function InputPanel({
           <input
             ref={fileInputRef}
             type="file"
+            tabIndex={-1}
             accept="image/png,image/jpeg,image/webp"
             onChange={onFileChange}
             className="sr-only"
@@ -194,7 +231,7 @@ export function InputPanel({
         {uploadError && (
           <div
             role="alert"
-            className="flex items-start gap-2 border border-[#EF4444] bg-[#FEE2E2] p-2 text-xs text-[#7F1D1D]"
+            className="flex items-start gap-2 border border-[#991B1B] bg-[#FEE2E2] p-2 text-xs text-[#991B1B]"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{uploadError}</span>
@@ -216,6 +253,7 @@ export function InputPanel({
                 type="button"
                 onClick={() => {
                   setUploadError(null);
+                  setDrafts({});
                   onSelectSample(sample);
                 }}
                 className={`flex items-center justify-between border px-2.5 py-1.5 text-left text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-950 ${
@@ -278,7 +316,7 @@ export function InputPanel({
             Unsupported chart type ({chartData.unsupportedReason ?? "non-STEM diagram"}).
           </div>
         ) : (
-          <div className="overflow-x-auto border border-border">
+          <div className="max-h-60 overflow-auto border border-border lg:max-h-none">
             <table className="w-full border-collapse font-mono text-xs">
               <thead>
                 <tr className="border-b border-border bg-slate-100 text-left text-[11px] text-slate-900">
@@ -291,51 +329,57 @@ export function InputPanel({
                 </tr>
               </thead>
               <tbody>
-                {chartData.dataPoints.map((pt, idx) => (
-                  <tr key={idx} className="border-b border-border last:border-b-0">
-                    {chartData.chartType === "bar" && (
+                {chartData.dataPoints.map((pt, idx) => {
+                  const xVal = drafts[cellKey(idx, "x")] ?? formatEditableNumber(pt.x);
+                  const yVal = drafts[cellKey(idx, "y")] ?? formatEditableNumber(pt.y);
+                  return (
+                    <tr key={idx} className="border-b border-border last:border-b-0">
+                      {chartData.chartType === "bar" && (
+                        <td className="p-1">
+                          <input
+                            type="text"
+                            aria-label={`Row ${idx + 1} label`}
+                            value={pt.label ?? ""}
+                            onChange={(e) => updateLabel(idx, e.target.value)}
+                            className="w-full border border-slate-300 bg-white px-1.5 py-0.5 text-slate-950"
+                          />
+                        </td>
+                      )}
                       <td className="p-1">
                         <input
                           type="text"
-                          aria-label={`Row ${idx + 1} label`}
-                          value={pt.label ?? ""}
-                          onChange={(e) => updatePoint(idx, "label", e.target.value)}
+                          inputMode="decimal"
+                          aria-label={`Row ${idx + 1} x`}
+                          value={xVal}
+                          onChange={(e) => handleNumericChange(idx, "x", e.target.value)}
+                          onBlur={() => handleNumericBlur(idx, "x")}
                           className="w-full border border-slate-300 bg-white px-1.5 py-0.5 text-slate-950"
                         />
                       </td>
-                    )}
-                    <td className="p-1">
-                      <input
-                        type="number"
-                        step="any"
-                        aria-label={`Row ${idx + 1} x`}
-                        value={pt.x}
-                        onChange={(e) => updatePoint(idx, "x", e.target.value)}
-                        className="w-full border border-slate-300 bg-white px-1.5 py-0.5 text-slate-950"
-                      />
-                    </td>
-                    <td className="p-1">
-                      <input
-                        type="number"
-                        step="any"
-                        aria-label={`Row ${idx + 1} y`}
-                        value={pt.y}
-                        onChange={(e) => updatePoint(idx, "y", e.target.value)}
-                        className="w-full border border-slate-300 bg-white px-1.5 py-0.5 text-slate-950"
-                      />
-                    </td>
-                    <td className="p-1 text-center">
-                      <button
-                        type="button"
-                        aria-label={`Remove row ${idx + 1}`}
-                        onClick={() => removeRow(idx)}
-                        className="inline-flex h-6 w-6 items-center justify-center text-slate-800 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-slate-950"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      <td className="p-1">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label={`Row ${idx + 1} y`}
+                          value={yVal}
+                          onChange={(e) => handleNumericChange(idx, "y", e.target.value)}
+                          onBlur={() => handleNumericBlur(idx, "y")}
+                          className="w-full border border-slate-300 bg-white px-1.5 py-0.5 text-slate-950"
+                        />
+                      </td>
+                      <td className="p-1 text-center">
+                        <button
+                          type="button"
+                          aria-label={`Remove row ${idx + 1}`}
+                          onClick={() => removeRow(idx)}
+                          className="inline-flex h-6 w-6 items-center justify-center text-slate-800 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-slate-950"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

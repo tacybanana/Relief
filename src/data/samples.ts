@@ -39,7 +39,7 @@ export const WORKSPACE_SAMPLES: SampleFixture[] = [
       yAxisLabel: "V",
       dataPoints: Array.from({ length: 80 }, (_, i) => ({
         x: i,
-        y: Math.sin(i / 10) * 8 + (i % 2 === 0 ? 0.15 : -0.15),
+        y: Math.round((Math.sin(i / 10) * 8 + (i % 2 === 0 ? 0.15 : -0.15)) * 100) / 100,
       })),
       confidence: 0.96,
       audioScript:
