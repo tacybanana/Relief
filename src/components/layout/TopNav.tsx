@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useRef } from "react";
 import { Boxes, Contrast, GitBranch, Layers, TableProperties } from "lucide-react";
 
@@ -37,17 +38,13 @@ export function TopNav({
   return (
     <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 sm:px-4">
       <div className="flex flex-wrap items-center gap-3 sm:gap-6">
-        <div className="flex items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="inline-flex h-6 w-6 items-center justify-center border border-slate-900 bg-slate-900 font-mono text-xs font-bold text-white"
-          >
-            R
-          </span>
-          <span className="text-sm font-semibold tracking-tight text-slate-950">
-            Relief
-          </span>
-        </div>
+        <Image
+          src="/relief-logo.svg"
+          alt="Relief"
+          width={100}
+          height={31}
+          className="shrink-0 [html.dark:not([data-high-contrast=true])_&]:invert"
+        />
 
         <nav aria-label="Primary views" role="tablist" className="flex flex-wrap items-center gap-1">
           {tabs.map((tab, index) => {
