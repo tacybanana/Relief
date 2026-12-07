@@ -1,7 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <path d="M2 2h22l6 6v22H2z" fill="#0f172a"/>
-  <circle cx="11" cy="11" r="2.2" fill="#f8fafc"/>
-  <circle cx="11" cy="17" r="2.2" fill="#f8fafc"/>
-  <circle cx="17" cy="11" r="2.2" fill="#f8fafc"/>
-  <rect x="8" y="22" width="16" height="3" fill="#10b981"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 20 224 224">
+  <style>
+    path { fill: #000; }
+    @media (prefers-color-scheme: dark) { path { fill: #fff; } }
+  </style>
+  <path d="M39 69.84 L109 29.43 Q117 24.81 125 29.43 L203 74.46 Q212 79.65 203 84.85 L133 125.26 Q125 129.88 117 125.26 L39 80.23 Q30 75.04 39 69.84 Z"/>
+  <path d="M34 103.34 L117 151.26 Q125 155.88 133 151.26 L211 106.23 Q220 101.04 220 111.43 V129.43 Q220 135.2 215 138.08 L133 185.43 Q125 190.05 117 185.43 L40 140.97 Q34 137.5 34 130.58 Z"/>
+  <path d="M72 180.28 L117 206.26 Q125 210.88 133 206.26 L190 173.35 Q196 169.89 196 176.82 V189.82 Q196 196.75 190 200.21 L133 233.12 Q125 237.74 117 233.12 L72 207.14 Z"/>
 </svg>
