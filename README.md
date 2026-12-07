@@ -1,164 +1,146 @@
 # Relief
 
-Upload a STEM chart screenshot from a PDF or textbook and get a print-ready 3D Braille `.STL` tactile plate that passes BANA physical clearance checks, paired with a spoken audio guide.
+**Turn STEM charts into 3D-printable tactile graphics.**
 
-Built for university disability service offices, special-education teachers, and school libraries with FDM 3D printer access who need tactile STEM graphics ready before class.
+Relief helps educators and disability services staff prepare tactile charts for blind and low-vision learners. Import a digital chart screenshot, review its data, and export a 3D plate with raised marks and Braille labels. A spoken guide describes the chart alongside the tactile output.
 
-**Repository:** <https://github.com/tacybanana/Relief>
+[**Try the live demo**](https://relief-opal-beta.vercel.app) · [How it works](#how-it-works) · [Benchmark results](#benchmark-results) · [Run locally](#run-locally)
 
----
+![Relief workspace showing the Clean Bar sample as a 3D plate with raised bars and Braille. The validator reports PASS and enables STL download.](docs/images/relief-workspace.png)
 
-## How It Works
+*3D preview of the Clean Bar sample in the live workspace.*
 
-Relief enforces a strict boundary between AI semantic extraction and deterministic 3D CAD compilation:
+## Use Relief
 
-- **AI Boundary (`src/app/api/extract-chart/route.ts`):** Gemini Vision extracts only semantic chart data (`chartType`, `title`, `xAxisLabel`, `yAxisLabel`, `dataPoints`, `confidence`, `audioScript`, or `unsupportedReason`), validated with Zod (`ChartSemanticData`). AI never computes Braille dots, millimeter coordinates, 3D meshes, or `PASS`/`FAIL` verdicts.
-- **Deterministic Engine (100% pure TypeScript in `mm`):**
-  1. **UEB Grade 1 Braille (`src/lib/braille/`):** Encodes text into 6-dot UEB cells with physical coordinates.
-  2. **3D Tactile Compiler (`src/lib/compiler/`):** Builds closed solid sub-meshes (top-right chamfered baseplate, axes, ticks, bars/lines/scatter points, and domed Braille dots) embedded `0.1 mm` into the baseplate.
-  3. **Clarity & Mesh Validators (`src/lib/validator/`):** Checks Euclidean separation (`>= 3.0 mm`) across data elements and Braille labels, plus zero NaN vertices and outward triangle normals.
-  4. **Auto-Space (`src/lib/compiler/autoSpacer.ts`):** Deterministically widens the plate up to `220 x 220 mm` and, when needed, simplifies dense lines (RDP) or merges tight scatter clusters while preserving min/max anchors and recording `dataChanged`.
-  5. **Binary `.STL` Export & Audio (`src/lib/compiler/stlExporter.ts`):** Exports binary `.STL` only when `status === "PASS"` and plays the audio walkthrough via the browser Web Speech API.
+Open the [live demo](https://relief-opal-beta.vercel.app). The four buttons under **1-Click Samples** are built-in examples you can try without uploading a file or entering an API key.
 
-```text
-[Screenshot PNG/JPG/WEBP or 1-Click Sample]
-                  |
-                  v
-[/api/extract-chart] -> Gemini Vision (+ optional OpenAI-compatible fallback) -> Zod Schema
-                  |
-                  v
-[UEB Grade 1 Braille (mm)] -> [3D Tactile Compiler (Three.js BufferGeometry)]
-                  |
-                  v
-[Tactile Clarity & Mesh Validator]
-       |                       |
-   FAIL (red)              PASS (green)
-       |                       |
-       v                       v
-[Auto-Space & Re-Validate]  [Binary .STL Export + Web Speech Audio]
+### Upload your own chart
+
+1. Under **Chart Screenshot**, click **Select Image** or drop a digital screenshot of a single bar, line, or scatter chart. Use PNG, JPEG, or WebP up to 4 MB.
+2. Once extraction finishes, compare the labels and numbers in **Data Table** with the original chart. Edit any values that need correction.
+3. Inspect the 3D preview. If the validator shows `FAIL`, review the listed issues, then edit the data or try **Auto-Space & Re-Validate**. Review any changes to the chart points.
+4. When the validator shows `PASS`, click **Download .STL** and open the file in your slicer. Use **Play Audio** to hear the chart guide if your browser supports speech synthesis.
+
+### Explore the built-in examples
+
+| Sample | What to try |
+| --- | --- |
+| **Clean Bar** | Preview the raised bars and Braille, play the audio guide, and download the STL. |
+| **Dense Collision Line** | See an initial `FAIL`, then try Auto-Space and review the changes. |
+| **Quadratic STEM** | Explore how a scatter plot becomes raised points on the plate. |
+| **Unsupported Cell Diagram** | See why Relief rejects a diagram outside the supported chart types. |
+
+The **Benchmark** tab contains eight separate test cases and their recorded results.
+
+### Keyboard shortcuts
+
+- `1`–`4` load Clean Bar, Dense Collision Line, Quadratic STEM, and Unsupported Cell Diagram, respectively.
+- `R` resets the 3D camera.
+- `Space` starts or stops the audio guide. It keeps its usual behavior when a button or link has focus.
+- `Left Arrow` and `Right Arrow` switch tabs when a top tab has focus.
+
+The sample, camera, and audio shortcuts are ignored in form fields and editable text.
+
+## How it works
+
+Gemini interprets the screenshot on the server. Zod validates the shape of the extracted data, which you can review and edit. In the browser, the TypeScript engine generates Braille and compiles geometry in millimeters, then the validator checks tactile spacing and mesh integrity. The same engine handles screenshots and built-in samples.
+
+```mermaid
+flowchart TD
+    Screenshot["Digital chart screenshot"] --> Extract["Server: Gemini Vision + Zod"]
+    Extract -->|Supported chart| Review["Review chart data"]
+    Extract -->|Unsupported input| Explain["Explain why the chart is unsupported"]
+    Sample["Built-in sample"] --> Review
+    Review --> Build["Browser: Braille layout + 3D geometry"]
+    Build --> Check{"Tactile spacing and mesh checks"}
+    Check -->|PASS| Export["Download binary STL"]
+    Check -->|FAIL| Space["Auto-Space or edit data"]
+    Space --> Build
+    Review --> Audio["Play audio guide when available"]
 ```
 
----
+Auto-Space tries to clear collisions by widening the plate. It can also reduce line points or merge nearby scatter points. The workspace flags changes to the data, and export remains blocked while checks fail. The audio guide uses browser speech synthesis.
 
-## Run Locally
+## Tech stack
 
-**Prerequisites:** Node.js 22+
+| Layer | Technology | Role |
+| --- | --- | --- |
+| Workspace | Next.js 16 App Router, React 19, TypeScript | Interactive data table, validator, and benchmark views |
+| UI | Tailwind CSS 4, shadcn/ui, Base UI, Lucide | Interface components, icons, and High Contrast mode |
+| Extraction | Google Gen AI SDK, Gemini Vision, Zod | Server-side image interpretation and schema validation, with an optional OpenAI-compatible fallback |
+| Tactile engine | TypeScript, Three.js | UEB Grade 1 Braille layout, millimeter-based geometry, 3D preview, and binary STL |
+| Audio | Web Speech API | Browser speech synthesis for the chart guide |
+| Hosting | Vercel | Live Next.js deployment |
+| Development workflow | Orca | Coordination of AI coding agents during development |
+
+## Benchmark results
+
+In the [recorded Dec 6, 2026 run (UTC)](src/data/benchmarkCases.ts), Gemini 3.1 Flash-Lite matched the expected chart type for **8 of 8 synthetic inputs**, including one unsupported diagram. The tactile engine ran separately on [known input data](src/data/benchmarkGroundTruth.ts). **Five of seven supported cases passed** after Auto-Space where needed.
+
+| Case | Initial validation | After Auto-Space |
+| --- | --- | --- |
+| [Clean bar chart](public/samples/clean-bar-5.png) | PASS | Not needed |
+| [Bar chart with long labels](public/samples/bar-8-long-labels.png) | FAIL | FAIL · 61 issues remain |
+| [Line time series](public/samples/line-time-series.png) | PASS | Not needed |
+| [Dense line chart](public/samples/dense-collision-line.png) | FAIL | PASS · 80 points reduced to 15 |
+| [Quadratic scatter plot](public/samples/quadratic.png) | PASS | Not needed |
+| [Clustered scatter plot](public/samples/scatter-cluster.png) | FAIL | PASS · 8 points reduced to 5 |
+| [30-bar stress case](public/samples/stress-30-bar.png) | FAIL | FAIL · 150 issues remain |
+| [Cell diagram](public/samples/cell-diagram.png) | Unsupported | N/A |
+
+This run measures extraction and software validation on a small, synthetic dataset. Classroom usability, print quality, and tactile readability with learners remain to be evaluated.
+
+## Tactile design and scope
+
+- The [default plate](src/lib/compiler/plateConfig.ts) is **160 × 110 × 3.5 mm**. Auto-Space can grow the footprint up to **220 × 220 mm**. The top-right chamfer helps orient the plate by touch.
+- The validator uses configurable **3 mm** thresholds for tactile gaps and Braille clearance. Relief draws on selected tactile graphics and Braille dimensions. [BANA tactile graphics guidelines](https://www.brailleauthority.org/guidelines-and-standards-tactile-graphics) · [U.S. Access Board Braille dimensions](https://www.access-board.gov/ada/chapter/ch07/#7033-braille)
+- The app supports digital screenshots of bar, line, and scatter charts and uses uncontracted UEB Grade 1 Braille. Input accuracy depends on image legibility, so check the editable values against the source.
+- To use a chart from a PDF, take a screenshot of it. Convert HEIC photos to JPEG before uploading. Camera photos remain untested, and the benchmark uses synthetic images.
+- Refreshing resets the workspace to the default sample and discards the current chart and edits. Uploading the image again runs extraction again.
+- A `PASS` means the model meets the app's configured checks. Inspect the exported geometry of overlapping solids in your slicer and check the printed plate before classroom use.
+
+## Run locally
+
+Use Node.js 22 and npm.
 
 ```bash
 npm ci
-cp .env.example .env.local
-```
-
-Configure `.env.local`:
-
-- `GEMINI_API_KEY`: Primary Google Gemini API key.
-- `GEMINI_MODEL`: Recommended `gemini-3.1-flash-lite` (the code defaults to `gemini-3.8-flash` if unset; in live testing `gemini-3.8-flash` exceeded 25 s on `clean-bar-5.png` while `gemini-3.1-flash-lite` completed in ~2.1 s).
-- `AI_TEXT_FALLBACK_BASE_URL`, `AI_TEXT_FALLBACK_API_KEY`, `AI_TEXT_FALLBACK_MODEL`: Optional OpenAI-compatible fallback settings from `.env.example` (used only after a recoverable primary failure such as timeout, network error, HTTP 429, or HTTP 5xx, or when `GEMINI_API_KEY` is unset).
-
-Start the workspace (zero-login, opens directly at `/`):
-
-```bash
 npm run dev
 ```
 
-### Verification & Generators
+Open [localhost:3000](http://localhost:3000) to try the built-in samples. For screenshot extraction, copy [`.env.example`](.env.example) to `.env.local` and set the server-side variables below.
 
-- **Unit tests (125 tests):**
-  ```bash
-  node --experimental-strip-types --test scripts/*.test.ts
-  ```
-- **Typecheck, lint, and production build:**
-  ```bash
-  npx tsc --noEmit
-  npm run lint
-  npm run build
-  ```
-- **Regenerate 8-case benchmark (`src/data/benchmarkCases.ts`):**
-  ```bash
-  node --env-file=.env.local --experimental-strip-types scripts/run-benchmark.ts
-  ```
-- **Regenerate sample PNGs (`public/samples/*.png`):**
-  ```bash
-  python scripts/samples/generate_samples.py
-  ```
-  *(If `matplotlib` is not installed globally, see the header of `scripts/samples/generate_samples.py` for throwaway venv instructions outside the repo.)*
+| Variable | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY` | API key for the primary Gemini provider |
+| `GEMINI_MODEL` | Set to `gemini-3.1-flash-lite` to match the recorded benchmark |
+| `AI_TEXT_FALLBACK_BASE_URL`, `AI_TEXT_FALLBACK_API_KEY`, `AI_TEXT_FALLBACK_MODEL` | Optional configuration for a compatible vision endpoint if the primary provider is unavailable |
 
----
+On Vercel, set the same server-side variables in the project settings. Store API keys as secrets and keep `.env.local` out of Git.
 
-## Physical Standards (`DEFAULT_PLATE_CONFIG`)
+### Verify and reproduce
 
-All dimensions in `src/lib/compiler/plateConfig.ts` are in millimeters (`mm`):
+```bash
+node --experimental-strip-types --test scripts/*.test.ts scripts/samples/*.test.ts
+npm run lint
+npm run build
+npx tsc --noEmit
+```
 
-| Parameter | Default (mm) | Official Standard | Source | 3D-Printing Adaptation |
-| :--- | :---: | :--- | :--- | :--- |
-| `plateWidthMm` / `plateDepthMm` | `160 x 110` | `180-220 mm` FDM bed envelope (~1.45:1 landscape) | Relief PRD §3 | Default plate size; Auto-Space widens up to `220 x 220 mm`. |
-| `plateThicknessMm` | `3.5` | Rigid FDM substrate | Relief PRD §3 | 3D-print adaptation to prevent PLA warping. |
-| `embedMm` | `0.1` | Slicer overlap embed | Relief PRD §2 | Embeds raised solids into baseplate without CSG Booleans. |
-| `brailleDotBaseDiameterMm` | `1.5` | Paper `1.44 mm`; ADA `1.5-1.6 mm` | ADA 2010 Table 703.3.1; BANA/NLS Spec 800 §3.2.2 | 3D-print adaptation (ADA min); prints cleanly on a `0.4 mm` nozzle. |
-| `brailleDotHeightMm` | `0.6` | Paper `0.48 mm`; ADA `0.6-0.9 mm` | ADA 2010 Table 703.3.1; BANA/NLS Spec 800 §3.2.1 | 3D-print adaptation (ADA min); avoids layer loss at `0.2 mm` layers. |
-| `brailleDotSpacingMm` | `2.5` | Paper `2.34 mm`; ADA `2.3-2.5 mm`; Marburg `2.5 mm` | ADA 2010 Table 703.3.1; BANA/NLS Spec 800 §3.2.3.1 | ADA max / Marburg (`1.0 mm` gap between `1.5 mm` dot bases). |
-| `brailleCellSpacingMm` | `6.2` | Paper `6.2 mm`; ADA `6.1-7.6 mm` | BANA/NLS Spec 800 §3.2.3.2; ADA 2010 Table 703.3.1 | Exact BANA/NLS nominal (within ADA range). |
-| `brailleLineSpacingMm` | `10.0` | Paper `10.0 mm`; ADA `10.0-10.2 mm`; Marburg `10.0 mm` | BANA/NLS Spec 800 §3.2.4; ADA 2010 Table 703.3.1 | Exact match across BANA/NLS, ADA min, and Marburg. |
-| `minTactileGapMm` | `3.0` | `3.0 mm` min (`1/8 in`) separation | BANA GSTG 2022 §3.4.3.11 & §6.6.2.2 | Enforced across bars, line segments, and scatter points. |
-| `minBrailleClearanceMm` | `3.0` | `3.0-6.0 mm` (`1/8-1/4 in`) label clearance | BANA GSTG 2022 §3.4.3.12 & §6.6.4.5 | Enforced between Braille cells and axes, ticks, or data marks. |
-| `tactileLineWidthMm` / `HeightMm` | `1.2 / 1.2` | `>= 1.0 mm` measurable height; relative hierarchy | BANA GSTG 2022 §6.10.6.2 & §6.6.4.6 | 3D-print adaptation: 3 perimeters on `0.4 mm` nozzle; tallest tier. |
-| `axisWidthMm` / `axisHeightMm` | `1.0 / 0.8` | Axes thinner/lower than data, above Braille | BANA GSTG 2022 §6.6.4.4 & §2.22 | 3D-print adaptation: `0.8 mm` sits between `0.6 mm` dots and `1.2 mm` data. |
-| `tickLengthMm` | `6.0` | `12.5 mm` (`1/2 in`) on `11.5 x 11 in` paper | BANA GSTG 2022 §3.4.3.4 | Compact 3D-plate adaptation (`3 mm` each side of axis). |
-| `dataReliefHeightMm` | `1.2` | `>= 1.0 mm` measurable min; higher than Braille | BANA GSTG 2022 §6.10.6.2 & §11.4 | 3D-print adaptation: 6 layers at `0.2 mm` layer height. |
-| `pointDiameterMm` | `3.5` | `>= 3.0 mm` (`1/8 in`) Cartesian point min | BANA GSTG 2022 §6.6.2.2 | 3D-print adaptation: exceeds `3.0 mm` min for scatter points. |
-| `minBarWidthMm` | `10.0` | `10-25 mm` (`3/8-1 in`) bar width | BANA GSTG 2022 §6.6.6.7 | Exact BANA minimum; Auto-Space widens plate first before failing. |
-| `cornerNotchMm` / `marginMm` | `8.0 / 8.0` | Top-right orientation cut-off + finger margin | BANA GSTG 2022 §2.23; Relief PRD §3 | 3D-print adaptation: 45-degree top-right chamfer. |
+The [benchmark runner](scripts/run-benchmark.ts) regenerates the benchmark table. It can call the configured vision provider when a key is available. The [sample generator](scripts/samples/generate_samples.py) recreates the input PNGs using Python and Matplotlib.
 
----
+```bash
+node --env-file=.env.local --experimental-strip-types scripts/run-benchmark.ts
+python scripts/samples/generate_samples.py
+```
 
-## Benchmark (8 Cases)
+## Repository guide
 
-Generated by `scripts/run-benchmark.ts` on `2026-12-06T20:54:08.496Z` with Node `v22.20.0` (from `src/data/benchmarkCases.ts`):
-
-| Case | Type | Default | Issues | Auto-Space Result | Final Plate (mm) | STL Size (bytes) | Live Vision (`gemini-3.1-flash-lite`) |
-| :--- | :--- | :---: | :---: | :--- | :---: | :---: | :--- |
-| `clean-bar-5.png` | `bar` | `PASS` | 0 | Not needed | `160 x 110` | `621,684` | `ok` (`primary`, `1,646 ms`, type ✓, pts ✓, MAE `0`) |
-| `bar-8-long-labels.png` | `bar` | `FAIL` | 68 | `FAIL` (`3` steps, `61` issues left) | `220 x 110` | `1,614,684` | `ok` (`primary`, `1,558 ms`, type ✓, pts ✓, MAE `0`) |
-| `line-time-series.png` | `line` | `PASS` | 0 | Not needed | `160 x 110` | `691,884` | `ok` (`primary`, `1,784 ms`, type ✓, pts ✓, MAE `0`) |
-| `dense-collision-line.png` | `line` | `FAIL` | 176 | `PASS` (`4` steps, `80 -> 15` pts, `dataChanged: true`) | `200 x 110` | `666,884` | `ok` (`primary`, `3,805 ms`, type ✓, pts ✓, MAE `0.002`) |
-| `quadratic.png` | `scatter` | `PASS` | 0 | Not needed | `160 x 110` | `462,684` | `ok` (`primary`, `1,740 ms`, type ✓, pts ✓, MAE `0`) |
-| `scatter-cluster.png` | `scatter` | `FAIL` | 4 | `PASS` (`1` step, `8 -> 5` pts, `dataChanged: true`) | `160 x 110` | `363,284` | `ok` (`primary`, `2,331 ms`, type ✓, pts ✓, MAE `0`) |
-| `stress-30-bar.png` | `bar` | `FAIL` | 325 | `FAIL` (`3` steps, `150` issues left) | `220 x 110` | `1,208,484` | `ok` (`primary`, `2,514 ms`, type ✓, pts ✓, MAE `0`) |
-| `cell-diagram.png` | `unsupported` | `unsupported` | — | Honest `unsupported-chart-type` rejection | — | — | `ok` (`primary`, `3,932 ms`, type ✓, pts ✓) |
-
----
-
-## Honest Scope & Limitations
-
-- UEB Grade 1 Braille only: Grade 2 contractions are not implemented.
-- Supported charts only: quantitative `bar`, `line`, and `scatter` charts are compiled; other diagrams return `chartType: 'unsupported'`.
-- No in-app FDM slicer check: inspect the exported binary `.STL` in PrusaSlicer, Bambu Studio, or Cura before printing.
-- Auto-Space data simplification is disclosed: when widening cannot clear collisions, RDP line simplification or scatter cluster merging reduces point density and records `dataChanged=true`.
-- Default print bed envelope is `220 x 220 mm`: plates exceeding this emit a `bedWarning`.
-- Vision extraction accuracy in `src/data/benchmarkCases.ts` above was measured live via the OpenAI-compatible `gemini-3.1-flash-lite` endpoint; without an API key configured, live extraction is unavailable.
-- No CSG Boolean union: solids are merged closed sub-meshes with a `0.1 mm` baseplate embed and checked for zero NaN vertices and valid outward normals, not full manifold CSG proofs.
-
----
-
-## Project Structure
-
-- `src/app/page.tsx` — Zero-login entry rendering `WorkspaceView`.
-- `src/app/api/extract-chart/route.ts` — Vision extraction endpoint with Zod validation and optional OpenAI-compatible fallback.
-- `src/lib/braille/` — Deterministic UEB Grade 1 mapper and millimeter layout engine.
-- `src/lib/compiler/` — `PlateConfig` constants, 3D geometry builder, `Auto-Space`, and binary `.STL` exporter.
-- `src/lib/validator/` — BANA tactile clarity and mesh integrity validators.
-- `src/components/` — `WorkspaceView`, `InputPanel`, `TactileViewport`, `InspectorPanel`, `BenchmarkTable`, `ArchitectureView`.
-- `src/data/` — `samples.ts`, `benchmarkGroundTruth.ts`, and generated `benchmarkCases.ts`.
-- `scripts/` — Unit tests, `run-benchmark.ts`, and `samples/generate_samples.py`.
-
----
-
-## Credits
-
-Built with AI coding agents coordinated through Orca.
-
-## Delta
-
-TODO (Ilyas)
-
-Demo video: TODO
+| Path | What to look for |
+| --- | --- |
+| [`src/components/workspace`](src/components/workspace) | Chart import, data editing, 3D viewport, and validator panel |
+| [`src/app/api/extract-chart`](src/app/api/extract-chart) | Server route for image extraction |
+| [`src/lib/braille`](src/lib/braille) | UEB encoding and dot layout |
+| [`src/lib/compiler`](src/lib/compiler) · [`src/lib/validator`](src/lib/validator) | Plate geometry, Auto-Space, STL export, and validation |
+| [`src/data`](src/data) · [`scripts`](scripts) | Samples, benchmark fixtures and results, and tests |
+| [`PRD.md`](PRD.md) · [`TASKS.md`](TASKS.md) | Product scope and implementation notes |
