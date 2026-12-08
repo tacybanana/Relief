@@ -134,6 +134,10 @@ node --env-file=.env.local --experimental-strip-types scripts/run-benchmark.ts
 python scripts/samples/generate_samples.py
 ```
 
+## Authorship
+
+Relief was built by Ilyas Nur Rohman. The GitHub accounts `tacybanana` (repository owner) and `Ilyasrhmn` (author of the earlier commits) belong to the same person. The repository was created on December 6, 2026, and the development history runs from December 6 to 7, 2026.
+
 ## Repository guide
 
 | Path | What to look for |
