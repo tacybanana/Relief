@@ -15,21 +15,21 @@ const PLATE_STANDARDS: StandardRow[] = [
     param: "plateWidthMm / plateDepthMm",
     defaultMm: "160 × 110",
     officialStandard: "180–220 mm FDM bed envelope (~1.45:1 landscape ratio)",
-    source: "Relief PRD §3",
+    source: "Relief plate design",
     adaptation: "Project baseplate default; Auto-Space widens up to 220 × 220 mm.",
   },
   {
     param: "plateThicknessMm",
     defaultMm: "3.5",
     officialStandard: "Rigid FDM substrate",
-    source: "Relief PRD §3",
+    source: "Relief plate design",
     adaptation: "3D-print adaptation to resist PLA thermal warping.",
   },
   {
     param: "embedMm",
     defaultMm: "0.1",
     officialStandard: "Slicer overlap embed",
-    source: "Relief PRD §2",
+    source: "Relief plate design",
     adaptation: "3D-print adaptation: embeds raised solids into baseplate without CSG.",
   },
   {
@@ -127,7 +127,7 @@ const PLATE_STANDARDS: StandardRow[] = [
     param: "cornerNotchMm / marginMm",
     defaultMm: "8.0 / 8.0",
     officialStandard: "Top-right orientation cut-off + outer finger margin",
-    source: "BANA GSTG 2022 §2.23; Relief PRD §3",
+    source: "BANA GSTG 2022 §2.23; Relief plate design",
     adaptation: "3D-print adaptation: 45-deg top-right chamfer for tactile orientation.",
   },
 ];

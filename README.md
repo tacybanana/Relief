@@ -43,7 +43,7 @@ The sample, camera, and audio shortcuts are ignored in form fields and editable 
 
 ## How it works
 
-Gemini interprets the screenshot on the server. Zod validates the shape of the extracted data, which you can review and edit. In the browser, the TypeScript engine generates Braille and compiles geometry in millimeters, then the validator checks tactile spacing and mesh integrity. The same engine handles screenshots and built-in samples.
+Gemini interprets the screenshot on the server. Zod validates the shape of the extracted data, which you can review and edit. In the browser, a deterministic TypeScript engine generates Braille, compiles geometry in millimeters, checks tactile spacing and mesh integrity, and decides whether STL export is available. The same engine handles screenshots and built-in samples.
 
 ```mermaid
 flowchart TD
@@ -71,7 +71,6 @@ Auto-Space tries to clear collisions by widening the plate. It can also reduce l
 | Tactile engine | TypeScript, Three.js | UEB Grade 1 Braille layout, millimeter-based geometry, 3D preview, and binary STL |
 | Audio | Web Speech API | Browser speech synthesis for the chart guide |
 | Hosting | Vercel | Live Next.js deployment |
-| Development workflow | Orca | Coordination of AI coding agents during development |
 
 ## Benchmark results
 
@@ -97,6 +96,7 @@ This run measures extraction and software validation on a small, synthetic datas
 - The app supports digital screenshots of bar, line, and scatter charts and uses uncontracted UEB Grade 1 Braille. Input accuracy depends on image legibility, so check the editable values against the source.
 - To use a chart from a PDF, take a screenshot of it. Convert HEIC photos to JPEG before uploading. Camera photos remain untested, and the benchmark uses synthetic images.
 - Refreshing resets the workspace to the default sample and discards the current chart and edits. Uploading the image again runs extraction again.
+- The compiler embeds raised marks and Braille dots 0.1 mm into the baseplate as overlapping solids. The mesh validator checks for finite coordinates, unit-length normals, and degenerate triangles.
 - A `PASS` means the model meets the app's configured checks. Inspect the exported geometry of overlapping solids in your slicer and check the printed plate before classroom use.
 
 ## Run locally
@@ -136,7 +136,7 @@ python scripts/samples/generate_samples.py
 
 ## Authorship
 
-Relief was built by Ilyas Nur Rohman. The GitHub accounts `tacybanana` (repository owner) and `Ilyasrhmn` (author of the earlier commits) belong to the same person. The repository was created on December 6, 2026, and the development history runs from December 6 to 7, 2026.
+Relief was built by Ilyas Nur Rohman.
 
 ## Repository guide
 
@@ -147,4 +147,3 @@ Relief was built by Ilyas Nur Rohman. The GitHub accounts `tacybanana` (reposito
 | [`src/lib/braille`](src/lib/braille) | UEB encoding and dot layout |
 | [`src/lib/compiler`](src/lib/compiler) · [`src/lib/validator`](src/lib/validator) | Plate geometry, Auto-Space, STL export, and validation |
 | [`src/data`](src/data) · [`scripts`](scripts) | Samples, benchmark fixtures and results, and tests |
-| [`PRD.md`](PRD.md) · [`TASKS.md`](TASKS.md) | Product scope and implementation notes |
