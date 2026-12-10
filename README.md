@@ -4,7 +4,7 @@
 
 Relief helps educators and disability services staff prepare tactile charts for blind and low-vision learners. Import a digital chart screenshot, review its data, and export a 3D plate with raised marks and Braille labels. A spoken guide describes the chart alongside the tactile output.
 
-[**Try the live demo**](https://relief-opal-beta.vercel.app) · [How it works](#how-it-works) · [Benchmark results](#benchmark-results) · [Run locally](#run-locally)
+[**Try the live demo**](https://relief-opal-beta.vercel.app) · [**Watch the demo on YouTube**](https://youtu.be/eNVUHtAa0Ls) · [How it works](#how-it-works) · [Benchmark results](#benchmark-results) · [Run locally](#run-locally)
 
 ![Relief workspace showing the Clean Bar sample as a 3D plate with raised bars and Braille. The validator reports PASS and enables STL download.](docs/images/relief-workspace.png)
 
